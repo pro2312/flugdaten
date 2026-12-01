@@ -1,4 +1,4 @@
-FlugDatenErfassung 1.3 - Anleitung
+FlugDatenErfassung 1.4 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -32,7 +32,9 @@ C) ERSTE SCHRITTE
 1. Seite "Flüge": "Standort bestimmen" antippen und den Zugriff erlauben.
 2. Reiter "Modelle": "+ Modell" - Name, Kategorie, Foto, Größe, Gewicht,
    Max. Wind in km/h.
-3. Reiter "Flüge": "+ Flug" - Pilot, Flugzeug, Tag, Von, Bis, Sichern.
+3. Reiter "Flüge": Flüge erfasst Du mit dem TIMER (siehe unten) oder von
+   Hand: "Flug von Hand eintragen" (oder oben "+ Flug") - Pilot, Flugzeug,
+   Tag, Von, Bis, Sichern.
    Neue Piloten kannst Du direkt dabei anlegen.
    Uhrzeit als Zahl eingeben: 16 = 16:00, 930 = 09:30, 1630 = 16:30.
    Oben unter "Wer fliegt?" wählst Du einen Piloten oder alle.
@@ -94,17 +96,51 @@ möglich. In der Tabelle ist der Flug mit dem Verbotszeichen markiert.
 
 E) DATENSICHERUNG (wichtig!)
 ----------------------------
-Reiter "Mehr" > "Sicherung exportieren" > z. B. "In Dateien sichern".
-Wenn Du die App vom Home-Bildschirm entfernst oder die Website-Daten
-löschst, sind die Daten weg. Mit "Sicherung einlesen" holst Du sie zurück
-(dabei werden die vorhandenen Daten ersetzt).
+Die Daten liegen im Speicher der App auf dem jeweiligen Gerät, nicht in
+einer Datei und nicht auf GitHub.
+Reiter "Mehr" > "Sicherung exportieren" > z. B. "In Dateien sichern" >
+iCloud Drive. Wenn Du die App vom Home-Bildschirm entfernst oder die
+Website-Daten löschst, sind die Daten auf dem Gerät weg.
+
+iPHONE UND MACBOOK
+------------------
+Auf dem MacBook https://pro2312.github.io/flugdaten/ in Safari öffnen,
+am besten über "Ablage" > "Zum Dock hinzufügen" als eigene App, und
+immer dieselbe Variante benutzen (jede hat ihren eigenen Speicher).
+Beide Geräte brauchen Version 1.4 oder neuer.
+
+Abgleich in beide Richtungen:
+1. iPhone: "Sicherung exportieren" nach iCloud Drive.
+2. MacBook: "Zusammenführen" und diese Datei wählen.
+3. MacBook: "Sicherung exportieren" nach iCloud Drive.
+4. iPhone: "Zusammenführen" und die Datei vom MacBook wählen.
+Danach sind beide auf dem gleichen Stand. Wurde nur auf einem Gerät etwas
+geändert, reichen Schritt 1 und 2 (bzw. 3 und 4).
+
+So wird zusammengeführt:
+- Neue Flüge, Modelle und Piloten werden ergänzt.
+- Wurde ein Eintrag geändert, gilt die neuere Änderung.
+- Ab Version 1.4 gelöschte Einträge werden auch auf dem anderen Gerät
+  gelöscht. Früher Gelöschtes kann wieder auftauchen: dann noch einmal
+  löschen.
+- Gleiche Piloten (gleicher Name), Modelle (gleicher Name und Kategorie)
+  und Flüge (Pilot, Modell, Tag, Von, Bis), die auf beiden Geräten
+  getrennt angelegt wurden, werden zu einem Eintrag.
+- Unterschiede aus der Zeit vor Version 1.4: Es gilt die Fassung des
+  Geräts, auf dem Du zuerst zusammenführst (es erscheint ein Hinweis).
+- Standort, Timer und Auswahl auf der ersten Seite bleiben je Gerät.
+
+"Alles ersetzen" löscht die Daten des Geräts und übernimmt nur die Datei,
+z. B. um eine ältere Sicherung zurückzuholen. Danach auch das andere
+Gerät angleichen: hier exportieren und dort ebenfalls "Alles ersetzen".
+Mit "Zusammenführen" würden sonst die neueren Änderungen wiederkommen.
 
 F) PROGRAMM AKTUALISIEREN
 -------------------------
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.3.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.4.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.

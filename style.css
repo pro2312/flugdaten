@@ -105,7 +105,11 @@ input::-webkit-date-and-time-value { text-align: left; }
 .ortzeile button { flex: none; padding: 8px 12px; font-size: 13px; }
 .fluege td small { display: block; color: var(--leise); font-size: 11px; }
 a { color: var(--akzent); }
+.dateiknopf { display: block; text-align: center; font-size: 16px; }
+label.knopf.breit:not(.gefahr) { color: var(--akzentText); }
+label.knopf.gefahr { color: var(--rot); }
 .werfliegt > .status { margin: -4px 0 4px; }
+.vonhand { margin-top: 4px; padding: 13px; }
 .stoppuhr { font-size: 56px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; margin: 6px 0; }
 .timerknopf { display: block; width: 100%; margin: 10px 0 6px; padding: 18px; border: 0; border-radius: 14px; color: #fff;
   font-size: 24px; font-weight: 800; letter-spacing: .08em; touch-action: manipulation; }

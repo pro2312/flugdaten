@@ -47,14 +47,21 @@ async function datenLaden() {
   for (const n of LISTEN) S[n] = await alleLesen(n);
   S.config = (await alleLesen('config'))[0] || { id: 'config' };
 }
-async function speichern(name, obj) {
-  await transaktion([name], t => t.objectStore(name).put(obj));
-  const i = S[name].findIndex(x => x.id === obj.id);
-  if (i < 0) S[name].push(obj); else S[name][i] = obj;
+/** Speichert und merkt sich die Änderungszeit (fürs Zusammenführen zweier Geräte).
+    ergaenzung: automatisch nachgetragene Werte zählen nicht als Änderung. */
+async function speichern(name, obj, ergaenzung) {
+  const i = S[name].findIndex(x => x.id === obj.id), alt = S[name][i];
+  const ohneWind = x => inhalt({ ...x, wind: null });
+  const geaendert = alt && (ergaenzung || ohneWind(alt) === ohneWind(obj)) ? alt.geaendert : Date.now();
+  const neu = { ...obj, geaendert };
+  await transaktion([name], t => t.objectStore(name).put(neu));
+  if (i < 0) S[name].push(neu); else S[name][i] = neu;
 }
 async function loeschen(name, id) {
-  await transaktion([name], t => t.objectStore(name).delete(id));
+  const config = { ...S.config, id: 'config', geloescht: { ...S.config.geloescht, [id]: Date.now() } };
+  await transaktion([name, 'config'], t => { t.objectStore(name).delete(id); t.objectStore('config').put(config); });
   S[name] = S[name].filter(x => x.id !== id);
+  S.config = config;
 }
 async function configSpeichern(teil) {
   const neu = { ...S.config, ...teil, id: 'config' };
@@ -417,7 +424,8 @@ function werFliegtHtml() {
         }).join('')}`
       : '<div class="leise">Heute ist noch kein Flug eingetragen.</div>';
   }
-  return `<div class="karte werfliegt">${ortZeile}${oben}<div class="bilanz">${unten}</div></div>`;
+  const vonHand = '<button type="button" class="knopf zweit breit vonhand" data-akt="neuerflug">Flug von Hand eintragen</button>';
+  return `<div class="karte werfliegt">${ortZeile}${oben}${vonHand}<div class="bilanz">${unten}</div></div>`;
 }
 
 /* ---------- Timer ---------- */
@@ -491,7 +499,7 @@ const timerStoppen = () => {
       const n = Math.min(minuten(von) + 1, 23 * 60 + 59);
       bis = `${zwei(Math.floor(n / 60))}:${zwei(n % 60)}`;
     }
-    const flug = { id: neueId(), pilotId: t.pilotId, modellId: t.modellId, datum, von, bis, notiz: '', wind: null, ort: t.ort ?? null };
+    const flug = { id: neueId(), pilotId: t.pilotId, modellId: t.modellId, datum, von, bis, notiz: '', wind: null, ort: t.ort ?? null, geaendert: Date.now() };
     const config = { ...S.config, timer: null, letzterPilot: t.pilotId, letztesModell: t.modellId };
     // Flug eintragen und Timer beenden in einem Schritt, damit nichts verloren geht oder doppelt entsteht.
     await transaktion(['fluege', 'config'], tx => { tx.objectStore('fluege').put(flug); tx.objectStore('config').put(config); });
@@ -509,7 +517,7 @@ async function windNachtragen(flug) {
     const wind = await windFuerFlug(flug.datum, flug.von, flug.bis, flug.ort);
     const f = S.fluege.find(x => x.id === flug.id), m = f && modellVon(f.modellId);
     if (!m || f.wind || f.datum !== flug.datum || f.von !== flug.von || f.bis !== flug.bis || f.modellId !== flug.modellId) return;
-    await speichern('fluege', { ...f, wind: { ...wind, limit: m.maxWind } });
+    await speichern('fluege', { ...f, wind: { ...wind, limit: m.maxWind } }, true);
     const status = bewerte(wind, m.maxWind);
     if (warnt(status)) meldung(`⚠️ Wind ${kmh(wind.mittel)} km/h über dem Limit von „${m.name}“`);
     if (!$('.blatt')) render();
@@ -549,7 +557,7 @@ function tabelleHtml() {
 
 function ansichtFluege() {
   if (!S.fluege.length) {
-    return `${werFliegtHtml()}<p class="leer">Noch keine Flüge erfasst.<br>${S.modelle.length ? 'Tippe oben auf „+ Flug“.' : 'Lege zuerst unter „Modelle“ ein Flugzeug an.'}</p>`;
+    return `${werFliegtHtml()}<p class="leer">Noch keine Flüge erfasst.<br>${S.modelle.length ? 'Starte den Timer oder trage einen Flug von Hand ein.' : 'Lege zuerst unter „Modelle“ ein Flugzeug an.'}</p>`;
   }
   const aktuell = heuteText().slice(0, 4);
   const jahre = [...new Set([aktuell, ...S.fluege.map(f => f.datum.slice(0, 4))])].sort().reverse();
@@ -676,9 +684,12 @@ function ansichtMehr() {
     <h2>Datensicherung</h2><div class="karte"><p style="margin-top:0">Deine Daten liegen nur auf diesem Gerät. Sichere sie regelmäßig als Datei, z. B. in die App „Dateien“ oder iCloud Drive.</p>
     <p class="leise">Letzte Sicherung: ${S.config.letzteSicherung ? esc(datumText(S.config.letzteSicherung)) : 'noch nie'}</p>
     <button type="button" class="knopf breit" data-akt="sichern">Sicherung exportieren</button>
-    <label class="knopf zweit breit" style="display:block;text-align:center;font-size:16px;color:var(--text)">Sicherung einlesen<input type="file" id="einlesen" accept=".json,application/json" hidden></label></div>
+    <label class="knopf breit dateiknopf" for="mischen">Zusammenführen</label>
+    <p class="leise">Ergänzt die Daten aus einer Sicherungsdatei, z. B. vom anderen Gerät. Neues kommt dazu, die neuere Änderung gilt.</p>
+    <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
+    <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.3<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.4<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -1051,7 +1062,7 @@ function csvExport() {
 }
 async function sicherungExportieren() {
   const daten = { app: 'FlugDatenErfassung', version: 1, erstellt: new Date().toISOString(), pilots: S.pilots, modelle: S.modelle, fluege: S.fluege, config: S.config };
-  if (await dateiAusgeben(`FlugDaten_Sicherung_${heuteText()}.json`, 'application/json', JSON.stringify(daten))) {
+  if (await dateiAusgeben(`FlugDaten_Sicherung_${heuteText()}_${uhrText(new Date()).replace(':', '')}.json`, 'application/json', JSON.stringify(daten))) {
     await configSpeichern({ letzteSicherung: heuteText() });
     render();
   }
@@ -1065,15 +1076,16 @@ function sicherungPruefen(d) {
   const pflicht = v => typeof v === 'string' && v ? v : ungueltig();
   const zahl = v => typeof v === 'number' && Number.isFinite(v) ? v : null;
   const muster = (v, r) => r.test(v) ? v : ungueltig();
-  const pilots = d.pilots.map(p => ({ id: pflicht(p.id), name: pflicht(p.name) }));
+  const zeitstempel = x => zahl(x.geaendert) === null ? {} : { geaendert: x.geaendert };
+  const pilots = d.pilots.map(p => ({ id: pflicht(p.id), name: pflicht(p.name), ...zeitstempel(p) }));
   const modelle = d.modelle.map(m => ({
     id: pflicht(m.id), name: pflicht(m.name), kategorie: KATEGORIEN.includes(m.kategorie) ? m.kategorie : ungueltig(),
     bild: /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(m.bild) ? m.bild : '', notiz: text(m.notiz),
-    spannweite: zahl(m.spannweite), laenge: zahl(m.laenge), gewicht: zahl(m.gewicht), maxWind: zahl(m.maxWind)
+    spannweite: zahl(m.spannweite), laenge: zahl(m.laenge), gewicht: zahl(m.gewicht), maxWind: zahl(m.maxWind), ...zeitstempel(m)
   }));
   const zeit = /^([01]\d|2[0-3]):[0-5]\d$/;
   const fluege = d.fluege.map(f => ({
-    id: pflicht(f.id), pilotId: pflicht(f.pilotId), modellId: pflicht(f.modellId),
+    id: pflicht(f.id), pilotId: pflicht(f.pilotId), modellId: pflicht(f.modellId), ...zeitstempel(f),
     datum: muster(f.datum, /^\d{4}-\d{2}-\d{2}$/), von: muster(f.von, zeit), bis: muster(f.bis, zeit), notiz: text(f.notiz),
     wind: f.wind ? { mittel: zahl(f.wind.mittel), boe: zahl(f.wind.boe), limit: zahl(f.wind.limit), ort: text(f.wind.ort) } : null,
     ort: text(f.ort?.name) ? { name: f.ort.name, ...(zahl(f.ort.lat) !== null && zahl(f.ort.lon) !== null ? { lat: f.ort.lat, lon: f.ort.lon } : { lat: null, lon: null }) } : null
@@ -1082,20 +1094,169 @@ function sicherungPruefen(d) {
   const config = { id: 'config', letzterPilot: text(c.letzterPilot), letztesModell: text(c.letztesModell), aktiverPilot: text(c.aktiverPilot), aktivesModell: text(c.aktivesModell), letzteSicherung: text(c.letzteSicherung).match(/^\d{4}-\d{2}-\d{2}$/)?.[0] ?? '' };
   if (o && zahlOk(o.lat) && zahlOk(o.lon)) config.ort = { name: text(o.name), lat: o.lat, lon: o.lon,
     ...(zahlOk(o.zeit) && zahlOk(o.genauigkeit) ? { zeit: o.zeit, genauigkeit: o.genauigkeit } : {}), ...(o.eigenerName === true ? { eigenerName: true } : {}) };
+  config.geloescht = Object.fromEntries(Object.entries(c.geloescht || {}).filter(([, v]) => zahl(v) !== null));
+  config.alias = Object.fromEntries(Object.entries(c.alias || {}).filter(([, v]) => text(v)));
   return { pilots, modelle, fluege, config };
   function zahlOk(v) { return zahl(v) !== null; }
 }
+/* ---------- Zusammenführen ---------- */
+/** Inhalt eines Eintrags zum Vergleichen: ohne Änderungszeit und leere Felder, Schlüssel sortiert. */
+function inhalt(o) {
+  const ohneLeer = v => v && typeof v === 'object'
+    ? Object.fromEntries(Object.keys(v).sort().filter(k => k !== 'geaendert' && v[k] != null && v[k] !== '').map(k => [k, ohneLeer(v[k])]))
+    : v;
+  return JSON.stringify(ohneLeer(o));
+}
+
+/**
+ * Führt die Daten dieses Geräts mit denen einer Sicherung zusammen, ohne etwas zu verändern.
+ * - Unbekannte Einträge werden ergänzt.
+ * - Bei geänderten Einträgen gilt die neuere Fassung. Ist keine neuer, gilt die dieses Geräts.
+ * - Gelöschtes bleibt gelöscht, außer es wurde danach noch geändert oder wird noch gebraucht.
+ * - Auf beiden Geräten getrennt angelegte gleiche Piloten, Modelle und Flüge werden einer.
+ */
+function zusammenfuehren(lokal, fremd, jetzt = Date.now()) {
+  // Doppelte Einträge: Jede ersetzte Kennung zeigt auf die kleinere, die bleibt (auf beiden Geräten gleich).
+  const ersatz = new Map();
+  const neu = id => { while (ersatz.has(id)) id = ersatz.get(id); return id; };
+  const verbinde = (a, b) => { a = neu(a); b = neu(b); if (a !== b) ersatz.set(a < b ? b : a, a < b ? a : b); };
+  for (const d of [lokal, fremd]) for (const [weg, bleibt] of Object.entries(d.config.alias || {})) verbinde(weg, bleibt);
+
+  const loeschvermerke = () => {
+    const g = {};
+    for (const d of [lokal, fremd]) {
+      for (const [id, zeit] of Object.entries(d.config.geloescht || {})) g[neu(id)] = Math.max(zeit, g[neu(id)] || 0);
+    }
+    return g;
+  };
+  let geloescht = loeschvermerke();
+  const tot = x => geloescht[x.id] >= (x.geaendert || 0);
+
+  const umEintrag = x => ({ ...x, id: neu(x.id) });
+  const umFlug = f => ({ ...f, id: neu(f.id), pilotId: neu(f.pilotId), modellId: neu(f.modellId) });
+  const gepaart = new Set();
+  /** Findet Einträge mit verschiedener Kennung, die dasselbe meinen. */
+  function paare(a, b, schluessel) {
+    const inA = new Set(a.map(x => x.id)), inB = new Set(b.map(x => x.id)), frei = new Map();
+    const sortiert = l => [...l].sort((p, q) => p.id < q.id ? -1 : 1);
+    for (const y of sortiert(b)) {
+      if (inA.has(y.id) || tot(y)) continue;
+      const k = schluessel(y);
+      if (!frei.has(k)) frei.set(k, []);
+      frei.get(k).push(y);
+    }
+    for (const x of sortiert(a)) {
+      if (inB.has(x.id) || tot(x)) continue;
+      const y = frei.get(schluessel(x))?.shift();
+      if (!y) continue;
+      verbinde(x.id, y.id);
+      gepaart.add(neu(x.id));
+    }
+  }
+  paare(lokal.pilots.map(umEintrag), fremd.pilots.map(umEintrag), p => p.name.trim().toLowerCase());
+  paare(lokal.modelle.map(umEintrag), fremd.modelle.map(umEintrag), m => `${m.name.trim().toLowerCase()}|${m.kategorie}`);
+  paare(lokal.fluege.map(umFlug), fremd.fluege.map(umFlug), f => [f.pilotId, f.modellId, f.datum, f.von, f.bis].join('|'));
+  geloescht = loeschvermerke();
+  const hier = { pilots: lokal.pilots.map(umEintrag), modelle: lokal.modelle.map(umEintrag), fluege: lokal.fluege.map(umFlug) };
+  const dort = { pilots: fremd.pilots.map(umEintrag), modelle: fremd.modelle.map(umEintrag), fluege: fremd.fluege.map(umFlug) };
+
+  const konflikte = new Set();
+  const leer = v => v == null || v === '';
+  /** x ist die Fassung dieses Geräts, y die aus der Datei. */
+  function waehle(x, y) {
+    const zx = x.geaendert || 0, zy = y.geaendert || 0;
+    const sieger = zy > zx ? y : x, anderer = sieger === x ? y : x;
+    const w = { ...sieger };
+    // Leere Felder (z. B. fehlendes Foto) aus der anderen Fassung ergänzen, wenn keine klar neuer ist.
+    if (zx === zy || gepaart.has(w.id)) {
+      for (const k of Object.keys(anderer)) if (k !== 'wind' && leer(w[k]) && !leer(anderer[k])) w[k] = anderer[k];
+    }
+    if ('datum' in w && !w.wind && anderer.wind && ['datum', 'von', 'bis', 'modellId'].every(k => w[k] === anderer[k])) w.wind = anderer.wind;
+    const widerspruch = Object.keys(x).some(k => k !== 'geaendert' && k !== 'wind' && !leer(x[k]) && !leer(y[k]) && inhalt(x[k]) !== inhalt(y[k]));
+    if (zx === zy && widerspruch) {
+      konflikte.add(w.id);
+      // Die Entscheidung dieses Geräts gilt als neu, damit das andere sie beim nächsten Abgleich übernimmt.
+      if (geloescht[w.id] === undefined) w.geaendert = jetzt;
+    }
+    return w;
+  }
+  function mische(liste) {
+    const karte = new Map();
+    for (const y of liste) karte.set(y.id, karte.has(y.id) ? waehle(karte.get(y.id), y) : y);
+    return [...karte.values()];
+  }
+
+  const fluege = mische([...hier.fluege, ...dort.fluege]).filter(f => !tot(f));
+  const t = lokal.config.timer;
+  const timer = t ? { ...t, pilotId: neu(t.pilotId), modellId: neu(t.modellId) } : t;
+  const gebraucht = new Set([...fluege, ...(timer ? [timer] : [])].flatMap(f => [f.pilotId, f.modellId]));
+  const pilots = mische([...hier.pilots, ...dort.pilots]).filter(p => !tot(p) || gebraucht.has(p.id));
+  const modelle = mische([...hier.modelle, ...dort.modelle]).filter(m => !tot(m) || gebraucht.has(m.id));
+  const daten = { pilots, modelle, fluege };
+  for (const n of LISTEN) for (const x of daten[n]) delete geloescht[x.id];
+
+  const config = { ...lokal.config, geloescht, alias: Object.fromEntries([...ersatz.keys()].map(id => [id, neu(id)])) };
+  for (const k of ['letzterPilot', 'aktiverPilot', 'letztesModell', 'aktivesModell']) if (config[k]) config[k] = neu(config[k]);
+  if (timer) config.timer = timer;
+  if (!config.ort && fremd.config.ort) config.ort = fremd.config.ort;
+
+  const bericht = { konflikte: konflikte.size };
+  for (const n of LISTEN) {
+    const vorher = new Map(hier[n].map(x => [x.id, x])), nachher = new Set(daten[n].map(x => x.id));
+    bericht[n] = {
+      neu: daten[n].filter(x => !vorher.has(x.id)).length,
+      geaendert: daten[n].filter(x => vorher.has(x.id) && inhalt(x) !== inhalt(vorher.get(x.id))).length,
+      geloescht: [...vorher.keys()].filter(id => !nachher.has(id)).length
+    };
+  }
+  return { daten: { ...daten, config }, bericht };
+}
+
+/** Ersetzt den gesamten Datenbestand in einem Schritt. */
+async function allesSchreiben(d) {
+  await transaktion([...LISTEN, 'config'], t => {
+    for (const n of LISTEN) { const s = t.objectStore(n); s.clear(); d[n].forEach(x => s.put(x)); }
+    const c = t.objectStore('config'); c.clear(); c.put(d.config);
+  });
+  await datenLaden();
+}
+
+async function sicherungLesen(datei) {
+  let roh;
+  try { roh = JSON.parse(await datei.text()); } catch { throw new Error('Die Datei kann nicht gelesen werden.'); }
+  return sicherungPruefen(roh);
+}
+
+async function sicherungMischen(datei) {
+  try {
+    const fremd = await sicherungLesen(datei);
+    const stand = () => ({ pilots: S.pilots, modelle: S.modelle, fluege: S.fluege, config: S.config });
+    const { bericht } = zusammenfuehren(stand(), fremd);
+    const zeilen = [['fluege', 'Flüge'], ['modelle', 'Modelle'], ['pilots', 'Piloten']].map(([n, titel]) => {
+      const b = bericht[n];
+      const teile = [b.neu && `${b.neu} neu`, b.geaendert && `${b.geaendert} geändert`, b.geloescht && `${b.geloescht} gelöscht`].filter(Boolean);
+      return teile.length ? `${titel}: ${teile.join(', ')}` : '';
+    }).filter(Boolean);
+    const konflikt = bericht.konflikte ? `\n\n${bericht.konflikte === 1 ? 'Bei 1 Eintrag' : `Bei ${bericht.konflikte} Einträgen`} ist nicht erkennbar, welche Fassung neuer ist. Es gilt die Fassung dieses Geräts.` : '';
+    if (zeilen.length) {
+      if (!await frage(`Zusammenführen?\n\nAuf diesem Gerät ändert sich:\n${zeilen.join('\n')}${konflikt}`, 'Zusammenführen')) return;
+    }
+    // Erneut berechnen: Während der Rückfrage kann z. B. noch Wind nachgetragen worden sein.
+    await allesSchreiben(zusammenfuehren(stand(), fremd).daten);
+    S.uPilot = ''; S.windModell = '';
+    render(); windLaden();
+    if (zeilen.length) meldung('Daten wurden zusammengeführt.');
+    else await frage(`Auf diesem Gerät gibt es nichts zu ergänzen.${konflikt}`, 'OK', false);
+  } catch (e) {
+    await frage(e.message || 'Zusammenführen fehlgeschlagen.', 'OK', false);
+  }
+}
+
 async function sicherungEinlesen(datei) {
   try {
-    let roh;
-    try { roh = JSON.parse(await datei.text()); } catch { throw new Error('Die Datei kann nicht gelesen werden.'); }
-    const d = sicherungPruefen(roh);
-    if (!await frage(`Sicherung einlesen?\n\n${d.fluege.length} Flüge, ${d.modelle.length} Modelle, ${d.pilots.length} Piloten.\n\nAlle jetzigen Daten werden dabei ersetzt.${S.config.timer ? '\nDie laufende Zeitmessung wird verworfen.' : ''}`, 'Ersetzen')) return;
-    await transaktion([...LISTEN, 'config'], t => {
-      for (const n of LISTEN) { const s = t.objectStore(n); s.clear(); d[n].forEach(x => s.put(x)); }
-      const c = t.objectStore('config'); c.clear(); c.put(d.config);
-    });
-    await datenLaden();
+    const d = await sicherungLesen(datei);
+    if (!await frage(`Alles ersetzen?\n\nDie Datei enthält ${d.fluege.length} Flüge, ${d.modelle.length} Modelle, ${d.pilots.length} Piloten.\n\nAlle jetzigen Daten auf diesem Gerät gehen dabei verloren.${S.config.timer ? '\nDie laufende Zeitmessung wird verworfen.' : ''}`, 'Ersetzen')) return;
+    await allesSchreiben(d);
     S.heute = null; S.uPilot = ''; S.windModell = '';
     render(); windLaden(true);
     meldung('Sicherung wurde eingelesen.');
@@ -1132,6 +1293,7 @@ document.addEventListener('change', e => {
   else if (e.target.id === 'jahr') { S.jahr = e.target.value; S.anzahl = SEITE; render(); }
   else if (e.target.id === 'windModell') { S.windModell = e.target.value; render(); }
   else if (e.target.id === 'einlesen' && e.target.files[0]) { sicherungEinlesen(e.target.files[0]); e.target.value = ''; }
+  else if (e.target.id === 'mischen' && e.target.files[0]) { sicherungMischen(e.target.files[0]); e.target.value = ''; }
 });
 
 document.addEventListener('input', e => {
