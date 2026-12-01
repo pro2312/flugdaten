@@ -1,0 +1,1168 @@
+'use strict';
+/* FlugDatenErfassung – Flugbuch für Modellflugzeuge.
+   Alle Daten liegen in der IndexedDB auf dem Gerät. Wetterdaten: Open-Meteo.com */
+
+const KATEGORIEN = ['Segler', 'Nurflügel', 'Motorflugzeug', 'Hubschrauber', 'Gleitschirm', 'Drohne'];
+const LISTEN = ['pilots', 'modelle', 'fluege'];
+const WIND_GUELTIG_MS = 60 * 60 * 1000;   // ältere Winddaten gelten nicht mehr als "aktuell"
+const WIND_NEU_MS = 15 * 60 * 1000;
+
+const S = {
+  pilots: [], modelle: [], fluege: [], config: {},
+  tab: 'fluege', zeitraum: 'monat', uPilot: '', windModell: '',
+  heute: null, windFehler: '', windLaedt: false,
+  jahr: '', suche: '', anzahl: 100
+};
+
+const $ = sel => document.querySelector(sel);
+
+/* ---------- Datenbank ---------- */
+let db;
+function dbOeffnen() {
+  return new Promise((ok, fehler) => {
+    const anfrage = indexedDB.open('FlugDatenErfassung', 1);
+    anfrage.onupgradeneeded = () => {
+      [...LISTEN, 'config'].forEach(n => anfrage.result.createObjectStore(n, { keyPath: 'id' }));
+    };
+    anfrage.onsuccess = () => ok(anfrage.result);
+    anfrage.onerror = () => fehler(anfrage.error);
+  });
+}
+function transaktion(speicher, arbeit) {
+  return new Promise((ok, fehler) => {
+    const t = db.transaction(speicher, 'readwrite');
+    t.oncomplete = () => ok();
+    t.onerror = t.onabort = () => fehler(t.error);
+    arbeit(t);
+  });
+}
+function alleLesen(name) {
+  return new Promise((ok, fehler) => {
+    const a = db.transaction(name).objectStore(name).getAll();
+    a.onsuccess = () => ok(a.result);
+    a.onerror = () => fehler(a.error);
+  });
+}
+async function datenLaden() {
+  for (const n of LISTEN) S[n] = await alleLesen(n);
+  S.config = (await alleLesen('config'))[0] || { id: 'config' };
+}
+async function speichern(name, obj) {
+  await transaktion([name], t => t.objectStore(name).put(obj));
+  const i = S[name].findIndex(x => x.id === obj.id);
+  if (i < 0) S[name].push(obj); else S[name][i] = obj;
+}
+async function loeschen(name, id) {
+  await transaktion([name], t => t.objectStore(name).delete(id));
+  S[name] = S[name].filter(x => x.id !== id);
+}
+async function configSpeichern(teil) {
+  const neu = { ...S.config, ...teil, id: 'config' };
+  await transaktion(['config'], t => t.objectStore('config').put(neu));
+  S.config = neu;
+}
+
+/* ---------- Hilfsfunktionen ---------- */
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const neueId = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+const zwei = n => String(n).padStart(2, '0');
+const tagText = d => `${d.getFullYear()}-${zwei(d.getMonth() + 1)}-${zwei(d.getDate())}`;
+const heuteText = () => tagText(new Date());
+const uhrText = d => `${zwei(d.getHours())}:${zwei(d.getMinutes())}`;
+const minuten = hhmm => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
+const flugMinuten = f => minuten(f.bis) - minuten(f.von);
+const dauerText = min => min >= 60 ? `${Math.floor(min / 60)} h ${zwei(min % 60)} min` : `${min} min`;
+const datumText = (iso, lang) => new Date(iso + 'T12:00:00').toLocaleDateString('de-DE',
+  lang ? { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' } : { day: '2-digit', month: '2-digit', year: 'numeric' });
+const zahlText = (v, einheit) => v == null ? '–' : `${v.toLocaleString('de-DE', { maximumFractionDigits: 1 })}${einheit ? ' ' + einheit : ''}`;
+const kmh = v => v == null ? '–' : String(Math.round(v));
+/** Nur das, was zu einem Flug gespeichert wird. */
+const ortKurz = o => o ? { name: o.name, lat: o.lat, lon: o.lon } : null;
+const modellVon = id => S.modelle.find(m => m.id === id);
+const pilotVon = id => S.pilots.find(p => p.id === id);
+const nachName = (a, b) => a.name.localeCompare(b.name, 'de');
+const neuesteZuerst = (a, b) => (b.datum + b.von).localeCompare(a.datum + a.von);
+const summe = liste => liste.reduce((s, f) => s + flugMinuten(f), 0);
+const bildHtml = m => m && m.bild
+  ? `<img class="bild" src="${esc(m.bild)}" alt="">`
+  : `<span class="bild">${esc((m?.name || '?').charAt(0).toUpperCase())}</span>`;
+
+/** Liest "16", "930", "1630", "16:30" oder "16.30" als "HH:MM". Ungültig oder leer => ''. */
+function zeitLesen(text) {
+  const t = String(text).trim();
+  const teile = t.match(/^(\d{1,2})\s*[:.,hH ]\s*(\d{2})$/) || t.match(/^(\d{1,2})(\d{2})$/) || t.match(/^(\d{1,2})()$/);
+  if (!teile) return '';
+  const h = Number(teile[1]), m = Number(teile[2] || 0);
+  return h < 24 && m < 60 ? `${zwei(h)}:${zwei(m)}` : '';
+}
+
+/** Liest "1,5" oder "1.5". Leer => null, ungültig => NaN. */
+function zahlLesen(text) {
+  let t = String(text).trim();
+  if (!t) return null;
+  if (/^[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g, '');   // 2.450 => 2450
+  t = t.replace(',', '.');
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? n : NaN;
+}
+
+let meldungTimer;
+function meldung(text) {
+  const el = $('#meldung');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(meldungTimer);
+  meldungTimer = setTimeout(() => { el.hidden = true; }, 3500);
+}
+
+function frage(text, jaText = 'OK', mitAbbruch = true) {
+  return new Promise(ok => {
+    const el = document.createElement('div');
+    el.className = 'frage';
+    el.innerHTML = `<div role="alertdialog"><p>${esc(text)}</p><div class="knopfreihe">
+      ${mitAbbruch ? '<button type="button" class="knopf zweit" data-a="0">Abbrechen</button>' : ''}
+      <button type="button" class="knopf" data-a="1">${esc(jaText)}</button></div></div>`;
+    el.addEventListener('click', e => {
+      const a = e.target.dataset.a;
+      if (a === undefined) return;
+      el.remove();
+      ok(a === '1');
+    });
+    document.body.append(el);
+  });
+}
+
+/** Öffnet ein bildschirmfüllendes Formular. onFertig liefert false, wenn es offen bleiben soll. */
+function blatt(titel, html, onFertig, fertigText = 'Sichern') {
+  const el = document.createElement('div');
+  el.className = 'blatt';
+  el.innerHTML = `<div class="blattkopf">
+      <button type="button" class="zu">${onFertig ? 'Abbrechen' : 'Schließen'}</button><h2>${esc(titel)}</h2>
+      ${onFertig ? `<button type="button" class="fertig">${esc(fertigText)}</button>` : '<span></span>'}
+    </div><form class="blattinhalt" novalidate>${html}</form>`;
+  const schliessen = () => { el.remove(); if (!$('.blatt')) document.body.style.overflow = ''; };
+  el.querySelector('.zu').onclick = schliessen;
+  const fertig = el.querySelector('.fertig');
+  const absenden = async () => {
+    if (!fertig || fertig.disabled) return;
+    fertig.disabled = true;
+    try {
+      if (await onFertig() !== false) { schliessen(); render(); }
+    } catch (e) {
+      console.error(e);
+      await frage('Speichern fehlgeschlagen: ' + (e?.message || e), 'OK', false);
+    } finally { fertig.disabled = false; }
+  };
+  if (fertig) fertig.onclick = absenden;
+  el.querySelector('form').onsubmit = e => { e.preventDefault(); absenden(); };
+  el.querySelector('form').addEventListener('input', () => el.querySelector('.fehler')?.remove());
+  $('#blaetter').append(el);
+  document.body.style.overflow = 'hidden';
+  return { el, schliessen, q: s => el.querySelector(s) };
+}
+function formFehler(b, text) {
+  let f = b.q('.fehler');
+  if (!f) { f = document.createElement('div'); f.className = 'fehler'; b.q('form').prepend(f); }
+  f.textContent = text;
+  b.q('form').scrollTop = 0;
+  return false;
+}
+
+/* ---------- Wind ---------- */
+async function holeJson(url) {
+  const abbruch = new AbortController();
+  const timer = setTimeout(() => abbruch.abort(), 8000);
+  try {
+    const antwort = await fetch(url, { signal: abbruch.signal });
+    if (!antwort.ok) throw new Error(antwort.status === 400 ? 'Für dieses Datum gibt es keine Winddaten.' : `Wetterdienst meldet Fehler ${antwort.status}.`);
+    return await antwort.json();
+  } catch (e) {
+    if (e.name === 'AbortError' || e instanceof TypeError) throw new Error('Wetterdienst nicht erreichbar (Internet prüfen).');
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+const ortSchluessel = o => o ? `${o.lat.toFixed(3)},${o.lon.toFixed(3)}` : '';
+function windUrl(ort, extra) {
+  const p = new URLSearchParams({
+    latitude: ort.lat.toFixed(4), longitude: ort.lon.toFixed(4),
+    hourly: 'wind_speed_10m,wind_gusts_10m,wind_direction_10m',
+    timezone: 'auto', timeformat: 'unixtime', wind_speed_unit: 'kmh', ...extra
+  });
+  return 'https://api.open-meteo.com/v1/forecast?' + p;
+}
+function stunden(json) {
+  const h = json.hourly || {};
+  return (h.time || []).map((t, i) => ({
+    zeit: t * 1000,
+    mittel: h.wind_speed_10m?.[i] ?? null,
+    boe: h.wind_gusts_10m?.[i] ?? null,
+    richtung: h.wind_direction_10m?.[i] ?? null
+  }));
+}
+
+/** Winddaten von heute, nur wenn sie zu Tag und Flugplatz passen und höchstens eine Stunde alt sind. */
+function windHeute() {
+  const w = S.heute;
+  if (!w || w.tag !== heuteText() || w.ort !== ortSchluessel(S.config.ort) || Date.now() - w.geladen > WIND_GUELTIG_MS) return null;
+  return w;
+}
+
+let windLauf = 0;
+async function windLaden(erzwingen) {
+  const ort = S.config.ort;
+  if (!ort) return;
+  const w = windHeute();
+  if (!erzwingen && w && Date.now() - w.geladen < WIND_NEU_MS) return;
+  if (!erzwingen && S.windLaedt) return;
+  const lauf = ++windLauf;
+  S.windLaedt = true;
+  render();
+  try {
+    const tag = heuteText();
+    const json = await holeJson(windUrl(ort, {
+      current: 'wind_speed_10m,wind_gusts_10m,wind_direction_10m',
+      daily: 'sunrise,sunset', forecast_days: 1
+    }));
+    if (lauf !== windLauf) return;
+    const c = json.current || {};
+    S.heute = {
+      tag, ort: ortSchluessel(ort), geladen: Date.now(),
+      jetzt: { mittel: c.wind_speed_10m ?? null, boe: c.wind_gusts_10m ?? null, richtung: c.wind_direction_10m ?? null },
+      stunden: stunden(json),
+      auf: (json.daily?.sunrise?.[0] ?? 0) * 1000,
+      unter: (json.daily?.sunset?.[0] ?? 0) * 1000
+    };
+    S.windFehler = '';
+  } catch (e) {
+    if (lauf !== windLauf) return;
+    S.windFehler = e.message;
+  }
+  S.windLaedt = false;
+  render();
+}
+
+/** Höchster Mittelwind und höchste Böe während eines Fluges. */
+async function windFuerFlug(datum, von, bis, flugOrt) {
+  const ort = flugOrt?.lat != null ? flugOrt : S.config.ort;
+  if (!ort) throw new Error('Kein Standort bestimmt (erste Seite: „Standort bestimmen“).');
+  const json = await holeJson(windUrl(ort, { start_date: datum, end_date: datum }));
+  const stunde = 3600000;
+  const start = Math.floor(new Date(`${datum}T${von}:00`).getTime() / stunde) * stunde;
+  const ende = Math.ceil(new Date(`${datum}T${bis}:00`).getTime() / stunde) * stunde;
+  const passend = stunden(json).filter(s => s.zeit >= start && s.zeit <= ende);
+  const hoechster = feld => {
+    const werte = passend.map(s => s[feld]).filter(v => v != null);
+    return werte.length ? Math.max(...werte) : null;
+  };
+  const mittel = hoechster('mittel'), boe = hoechster('boe');
+  if (mittel == null && boe == null) throw new Error('Für diese Zeit gibt es keine Winddaten.');
+  return { mittel, boe, ort: ort.name };
+}
+
+/** Verglichen wird nur der normale Wind (Mittelwind). Böen werden lediglich angezeigt.
+    rot: über dem Limit, gruen: eingehalten, grau: unbekannt */
+function bewerte(wind, limit) {
+  if (limit == null || wind?.mittel == null) return 'grau';
+  return wind.mittel > limit ? 'rot' : 'gruen';
+}
+const warnt = status => status === 'rot';
+
+function modellWind(m) {
+  if (m.maxWind == null) return { status: 'grau', text: 'Kein Windlimit eingetragen' };
+  const w = windHeute();
+  if (!w) return { status: 'grau', text: 'Keine aktuellen Winddaten' };
+  const status = bewerte(w.jetzt, m.maxWind);
+  if (status === 'rot') return { status, text: `⚠️ Wind ${kmh(w.jetzt.mittel)} km/h über Limit ${zahlText(m.maxWind)}` };
+  if (status === 'grau') return { status, text: 'Winddaten unvollständig' };
+  const spaeter = w.stunden.find(s => s.zeit > Date.now() && s.zeit <= w.unter && warnt(bewerte(s, m.maxWind)));
+  if (spaeter) return { status, text: `Jetzt OK, ab ${uhrText(new Date(spaeter.zeit))} Uhr über Limit` };
+  return { status, text: `Wind OK (Limit ${zahlText(m.maxWind)} km/h)` };
+}
+const statusHtml = s => `<span class="status ${s.status}">${esc(s.text)}</span>`;
+const RICHTUNGEN = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
+const richtungText = g => g == null ? '–' : RICHTUNGEN[Math.round(g / 45) % 8];
+
+/* ---------- Flugzeiten im Jahr ---------- */
+const RAND_STUNDEN = 2;   // Abstand zu Sonnenaufgang und Sonnenuntergang
+/* bis = letzter Tag des Zeitraums (MM-TT) */
+const ZEITRAEUME = [
+  { bis: '03-31', art: 'fenster', zeit: '01.01. – 31.03.' },
+  { bis: '07-15', art: 'verbot', zeit: '01.04. – 15.07.' },
+  { bis: '09-30', art: 'frei', zeit: '16.07. – 30.09.' },
+  { bis: '12-31', art: 'fenster', zeit: '01.10. – 31.12.' }
+];
+const REGELTEXT = {
+  fenster: `Start frühestens ${RAND_STUNDEN} Stunden nach Sonnenaufgang, Landung spätestens ${RAND_STUNDEN} Stunden vor Sonnenuntergang`,
+  verbot: 'Flugverbot durch Brut- und Setzzeit',
+  frei: 'Keine weiteren Einschränkungen (Flugbetrieb und Flugzeiten im Rahmen der aktuellen Flugordnung)'
+};
+const zeitraumVon = datum => ZEITRAEUME.find(z => datum.slice(5) <= z.bis);
+
+/** Sonnenauf- und -untergang (Näherung der Sonnenstandsgleichung, wird ohne Internet berechnet). */
+function sonne(datum, lat, lon) {
+  const rad = Math.PI / 180;
+  const [j, m, t] = datum.split('-').map(Number);
+  const n = Date.UTC(j, m - 1, t, 12) / 86400000 + 2440587.5 - 2451545;
+  const mittag = n - lon / 360;
+  const M = (357.5291 + 0.98560028 * mittag) % 360;
+  const C = 1.9148 * Math.sin(M * rad) + 0.02 * Math.sin(2 * M * rad) + 0.0003 * Math.sin(3 * M * rad);
+  const laenge = (M + C + 282.9372) % 360;
+  const durchgang = 2451545 + mittag + 0.0053 * Math.sin(M * rad) - 0.0069 * Math.sin(2 * laenge * rad);
+  const sinD = Math.sin(laenge * rad) * Math.sin(23.4397 * rad);
+  const cosW = (Math.sin(-0.833 * rad) - Math.sin(lat * rad) * sinD) / (Math.cos(lat * rad) * Math.sqrt(1 - sinD * sinD));
+  if (cosW < -1 || cosW > 1) return null;   // Polartag oder Polarnacht
+  const w = Math.acos(cosW) / rad / 360;
+  const alsDatum = jd => new Date((jd - 2440587.5) * 86400000);
+  return { auf: alsDatum(durchgang - w), unter: alsDatum(durchgang + w) };
+}
+
+/** Erlaubtes Zeitfenster eines Tages, auf ganze Minuten zur sicheren Seite gerundet. */
+function flugfenster(datum, flugOrt) {
+  const ort = flugOrt?.lat != null ? flugOrt : S.config.ort;
+  const s = ort && sonne(datum, ort.lat, ort.lon);
+  if (!s) return null;
+  const min = 60000, rand = RAND_STUNDEN * 3600000;
+  return {
+    auf: uhrText(s.auf), unter: uhrText(s.unter),
+    von: uhrText(new Date(Math.ceil((s.auf.getTime() + rand) / min) * min)),
+    bis: uhrText(new Date(Math.floor((s.unter.getTime() - rand) / min) * min))
+  };
+}
+
+/** Prüft Tag und Zeiten eines Fluges. verstoss ist leer, wenn nichts dagegen spricht. */
+function pruefeRegel(datum, von, bis, ort) {
+  const z = zeitraumVon(datum);
+  if (z.art === 'verbot') return { status: 'rot', verstoss: 'Flugverbot', titel: '⛔ FLUGVERBOT – Brut- und Setzzeit', text: `Vom ${z.zeit} darf nicht geflogen werden.` };
+  if (z.art === 'frei') return { status: 'gruen', verstoss: '', titel: 'Keine weiteren Einschränkungen', text: 'Flugbetrieb und Flugzeiten im Rahmen der aktuellen Flugordnung.' };
+  const f = flugfenster(datum, ort);
+  if (!f) return { status: 'grau', verstoss: '', titel: 'Eingeschränkte Flugzeiten', text: `${REGELTEXT.fenster}. Tippe auf „Standort bestimmen“, damit die Uhrzeiten berechnet werden.` };
+  const fehler = [];
+  if (von && von < f.von) fehler.push(`Start ${von} vor ${f.von} Uhr`);
+  if (von && von > f.bis) fehler.push(`Start ${von} nach ${f.bis} Uhr`);
+  if (bis && bis > f.bis) fehler.push(`Landung ${bis} nach ${f.bis} Uhr`);
+  if (bis && bis < f.von) fehler.push(`Landung ${bis} vor ${f.von} Uhr`);
+  const text = `Erlaubt ${f.von} – ${f.bis} Uhr (Sonne ${f.auf} – ${f.unter} Uhr)`;
+  return fehler.length
+    ? { status: 'rot', verstoss: 'Außerhalb der Flugzeit', titel: '⛔ Außerhalb der erlaubten Flugzeit', text: `${fehler.join(', ')}. ${text}` }
+    : { status: 'gruen', verstoss: '', titel: von || bis ? 'Innerhalb der erlaubten Flugzeit' : `Erlaubt ${f.von} – ${f.bis} Uhr`, text };
+}
+const regelHtml = (r, vorsatz = '') => `<div class="hinweis ${r.status}"><strong>${esc(vorsatz + r.titel)}</strong>${esc(r.text)}</div>`;
+
+/** Hinweis für den heutigen Tag. */
+function regelHeute() {
+  const heute = heuteText(), r = pruefeRegel(heute), f = flugfenster(heute);
+  if (zeitraumVon(heute).art !== 'fenster' || !f) return regelHtml(r, r.status === 'rot' ? '' : 'Heute: ');
+  const jetzt = uhrText(new Date());
+  const lage = jetzt < f.von ? ['gelb', `Jetzt noch kein Start – erst ab ${f.von} Uhr`]
+    : jetzt > f.bis ? ['rot', `⛔ Flugzeit für heute beendet (seit ${f.bis} Uhr)`]
+    : ['gruen', `Jetzt erlaubt – Landung bis ${f.bis} Uhr`];
+  return regelHtml({ status: lage[0], titel: lage[1], text: `Heute ${f.von} – ${f.bis} Uhr (Sonne ${f.auf} – ${f.unter} Uhr)` });
+}
+
+/* ---------- Ansichten ---------- */
+const TITEL = { fluege: 'Flüge', modelle: 'Modelle', wind: 'Wind heute', uebersicht: 'Übersicht', mehr: 'Mehr' };
+
+function windBanner() {
+  const betroffen = S.modelle.map(m => modellWind(m).status).filter(warnt);
+  if (!betroffen.length) return '';
+  const w = windHeute().jetzt;
+  return `<button type="button" class="hinweis rot" data-tab="wind"><strong>⚠️ Windlimit überschritten bei ${betroffen.length} ${betroffen.length === 1 ? 'Modell' : 'Modellen'}</strong>
+    Jetzt ${kmh(w.mittel)} km/h, Böen ${kmh(w.boe)} km/h. Antippen für Details.</button>`;
+}
+
+/* ---------- Hauptseite: wer fliegt + Tabelle ---------- */
+const SEITE = 100;
+const aktiverPilot = () => pilotVon(S.config.aktiverPilot)?.id ?? '';
+
+/** Modell, mit dem der Timer startet: die Auswahl, sonst das zuletzt benutzte. */
+const aktivesModell = () => modellVon(S.config.aktivesModell) ?? modellVon(S.config.letztesModell) ?? [...S.modelle].sort(nachName)[0];
+/** Pilot für den Timer: die Auswahl; bei nur einem Piloten dieser. */
+const timerPilot = () => aktiverPilot() || (S.pilots.length === 1 ? S.pilots[0].id : '');
+
+function werFliegtHtml() {
+  const gewaehlt = aktiverPilot(), heute = heuteText(), jahr = heute.slice(0, 4);
+  const anzahl = l => `${l.length} ${l.length === 1 ? 'Flug' : 'Flüge'} · ${dauerText(summe(l))}`;
+  const t = S.config.timer;
+  const ort = t ? t.ort : S.config.ort;
+  const ortZeile = `<div class="ortzeile"><span>📍 <strong>${ort ? esc(ort.name) : 'Standort noch nicht bestimmt'}</strong></span>
+    ${t ? '' : '<button type="button" class="knopf zweit" data-akt="gps">Standort bestimmen</button>'}</div>`;
+  let oben;
+  if (t) {
+    oben = `<div class="leise">Es fliegt</div><p class="pilotname">${esc(pilotVon(t.pilotId)?.name ?? '?')}</p>
+      <div>mit <strong>${esc(modellVon(t.modellId)?.name ?? '?')}</strong> seit ${uhrText(new Date(t.start))} Uhr</div>
+      <div id="stoppuhr" class="stoppuhr" role="timer">${stoppuhrText(t.start)}</div><div id="timerHinweis">${timerHinweis(t)}</div>
+      <button type="button" class="timerknopf stop" data-akt="timerstop">STOP</button>
+      <button type="button" class="verwerfen" data-akt="timerweg">Zeitmessung verwerfen</button>`;
+  } else {
+    const modell = aktivesModell(), pilot = timerPilot();
+    oben = `<label>Wer fliegt?<select id="aktiverPilot"><option value="">Alle Piloten</option>${[...S.pilots].sort(nachName).map(p =>
+        `<option value="${esc(p.id)}" ${p.id === gewaehlt ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}<option value="neu">+ Neuer Pilot …</option></select></label>
+      ${modell ? `<label>Mit welchem Flugzeug?<select id="aktivesModell">${[...S.modelle].sort(nachName).map(m =>
+        `<option value="${esc(m.id)}" ${m.id === modell.id ? 'selected' : ''}>${esc(m.name)} (${esc(m.kategorie)})</option>`).join('')}</select></label>
+        ${statusHtml(modellWind(modell))}` : ''}
+      <button type="button" class="timerknopf start" data-akt="timerstart" ${pilot && modell ? '' : 'disabled'}>START</button>
+      ${!modell ? '<div class="leise">Lege zuerst unter „Modelle“ ein Flugzeug an.</div>' : !pilot ? '<div class="leise">Zum Starten oben einen Piloten wählen.</div>' : ''}`;
+  }
+  let unten;
+  if (gewaehlt) {
+    const eigene = S.fluege.filter(f => f.pilotId === gewaehlt);
+    unten = `<div>Heute: <strong>${anzahl(eigene.filter(f => f.datum === heute))}</strong></div>
+      <div>${jahr}: <strong>${anzahl(eigene.filter(f => f.datum.startsWith(jahr)))}</strong></div>`;
+  } else {
+    const heutige = S.fluege.filter(f => f.datum === heute).sort(neuesteZuerst);
+    unten = heutige.length
+      ? `<div class="leise">Heute geflogen:</div>${gruppen(heutige, f => f.pilotId).map(g => {
+          const modelle = [...new Set(heutige.filter(f => f.pilotId === g.k).map(f => modellVon(f.modellId)?.name ?? '?'))];
+          return `<div class="heute"><strong>${esc(pilotVon(g.k)?.name ?? 'Unbekannt')}</strong><span>${g.anzahl} ${g.anzahl === 1 ? 'Flug' : 'Flüge'} · ${dauerText(g.min)} · ${esc(modelle.join(', '))}</span></div>`;
+        }).join('')}`
+      : '<div class="leise">Heute ist noch kein Flug eingetragen.</div>';
+  }
+  return `<div class="karte werfliegt">${ortZeile}${oben}<div class="bilanz">${unten}</div></div>`;
+}
+
+/* ---------- Timer ---------- */
+function stoppuhrText(start) {
+  const s = Math.max(0, Math.floor((Date.now() - start) / 1000));
+  const h = Math.floor(s / 3600);
+  return `${h ? h + ':' : ''}${zwei(Math.floor(s / 60) % 60)}:${zwei(s % 60)}`;
+}
+/** Zeigt während des Flugs, bis wann gelandet sein muss. */
+function timerHinweis(t) {
+  const start = new Date(t.start), jetzt = new Date();
+  const r = pruefeRegel(tagText(start), uhrText(start), uhrText(jetzt), t.ort);
+  if (r.verstoss) return regelHtml(r);
+  const f = zeitraumVon(heuteText()).art === 'fenster' && flugfenster(heuteText(), t.ort);
+  return f ? `<div class="hinweis gruen"><strong>Landung bis ${f.bis} Uhr</strong></div>` : '';
+}
+function timerAnzeigen() {
+  const t = S.config.timer, uhr = $('#stoppuhr');
+  if (!t || !uhr) return;
+  uhr.textContent = stoppuhrText(t.start);
+  const html = timerHinweis(t), ziel = $('#timerHinweis');
+  if (ziel.dataset.html !== html) { ziel.dataset.html = html; ziel.innerHTML = html; }
+}
+
+let timerBeschaeftigt = false;
+async function timerAktion(arbeit) {
+  if (timerBeschaeftigt) return;   // verhindert doppelte Einträge bei zweimaligem Tippen
+  timerBeschaeftigt = true;
+  try { await arbeit(); }
+  catch (e) { console.error(e); await frage('Das hat nicht geklappt: ' + (e?.message || e), 'OK', false); }
+  finally { timerBeschaeftigt = false; render(); }
+}
+
+const timerStarten = () => timerAktion(async () => {
+  const pilotId = timerPilot(), m = aktivesModell();
+  if (S.config.timer || !pilotId || !m) return;
+  const warnungen = [];
+  const jetzt = new Date(), regel = pruefeRegel(tagText(jetzt), uhrText(jetzt), '');
+  if (regel.verstoss) warnungen.push(`${regel.titel}\n${regel.text}`);
+  const wind = modellWind(m);
+  if (warnt(wind.status)) warnungen.push(`${wind.text} km/h`);
+  if (warnungen.length && !await frage(`${warnungen.join('\n\n')}\n\nTimer trotzdem starten?`, 'Starten')) return;
+  await configSpeichern({ timer: { pilotId, modellId: m.id, start: Date.now(), ort: ortKurz(S.config.ort) }, aktiverPilot: S.config.aktiverPilot, aktivesModell: m.id });
+});
+
+const timerVerwerfen = () => timerAktion(async () => {
+  if (await frage('Zeitmessung verwerfen? Es wird kein Flug eingetragen.', 'Verwerfen')) await configSpeichern({ timer: null });
+});
+
+const timerStoppen = () => {
+  const ende = Date.now();   // Zeitpunkt des Tippens zählt
+  return timerAktion(async () => {
+    const t = S.config.timer;
+    if (!t) return;
+    const start = new Date(t.start), stop = new Date(ende);
+    const datum = tagText(start), von = uhrText(start);
+    let bis = uhrText(stop);
+    if (tagText(stop) !== datum || ende <= t.start) {
+      // Über Mitternacht (meist: STOP vergessen) oder Uhr verstellt: von Hand prüfen lassen.
+      await frage('Der Timer lief über Mitternacht oder die Uhrzeit wurde verstellt. Bitte trage die Landezeit selbst ein und tippe auf „Sichern“.', 'Weiter', false);
+      flugFormular(null, { pilotId: t.pilotId, modellId: t.modellId, datum, von, bis: '', ort: t.ort, ausTimer: true });
+      return;
+    }
+    if (ende - t.start < 60000) {
+      if (!await frage(`Es wurden nur ${Math.floor((ende - t.start) / 1000)} Sekunden gestoppt.\n\nTrotzdem als Flug mit 1 Minute eintragen?`, 'Eintragen')) {
+        if (await frage('Zeitmessung verwerfen?\n\nBei „Abbrechen“ läuft der Timer weiter.', 'Verwerfen')) await configSpeichern({ timer: null });
+        return;
+      }
+    }
+    if (minuten(bis) <= minuten(von)) {
+      const n = Math.min(minuten(von) + 1, 23 * 60 + 59);
+      bis = `${zwei(Math.floor(n / 60))}:${zwei(n % 60)}`;
+    }
+    const flug = { id: neueId(), pilotId: t.pilotId, modellId: t.modellId, datum, von, bis, notiz: '', wind: null, ort: t.ort ?? null };
+    const config = { ...S.config, timer: null, letzterPilot: t.pilotId, letztesModell: t.modellId };
+    // Flug eintragen und Timer beenden in einem Schritt, damit nichts verloren geht oder doppelt entsteht.
+    await transaktion(['fluege', 'config'], tx => { tx.objectStore('fluege').put(flug); tx.objectStore('config').put(config); });
+    S.fluege.push(flug); S.config = config; S.jahr = datum.slice(0, 4); S.suche = '';
+    const regel = pruefeRegel(datum, von, bis, flug.ort);
+    meldung(`Flug eingetragen: ${von}–${bis} (${dauerText(flugMinuten(flug))})`);
+    windNachtragen(flug);
+    if (regel.verstoss) frage(`${regel.titel}\n${regel.text}\n\nDer Flug wurde eingetragen.`, 'OK', false);
+  });
+};
+
+/** Ergänzt die Winddaten, sobald der Wetterdienst antwortet. Ohne Internet bleibt der Flug ohne Wind. */
+async function windNachtragen(flug) {
+  try {
+    const wind = await windFuerFlug(flug.datum, flug.von, flug.bis, flug.ort);
+    const f = S.fluege.find(x => x.id === flug.id), m = f && modellVon(f.modellId);
+    if (!m || f.wind || f.datum !== flug.datum || f.von !== flug.von || f.bis !== flug.bis || f.modellId !== flug.modellId) return;
+    await speichern('fluege', { ...f, wind: { ...wind, limit: m.maxWind } });
+    const status = bewerte(wind, m.maxWind);
+    if (warnt(status)) meldung(`⚠️ Wind ${kmh(wind.mittel)} km/h über dem Limit von „${m.name}“`);
+    if (!$('.blatt')) render();
+  } catch (e) { console.warn('Wind nicht nachgetragen:', e.message); }
+}
+
+const tabellenJahr = () => S.jahr || heuteText().slice(0, 4);
+
+function tabellenFluege() {
+  const jahr = tabellenJahr(), pilot = aktiverPilot(), suche = S.suche.trim().toLowerCase();
+  return S.fluege.filter(f => {
+    if (pilot && f.pilotId !== pilot) return false;
+    if (jahr !== 'alle' && !f.datum.startsWith(jahr)) return false;
+    if (!suche) return true;
+    return [pilotVon(f.pilotId)?.name, modellVon(f.modellId)?.name, modellVon(f.modellId)?.kategorie, datumText(f.datum), f.ort?.name, f.notiz]
+      .join(' ').toLowerCase().includes(suche);
+  }).sort(neuesteZuerst);
+}
+
+function tabelleHtml() {
+  const liste = tabellenFluege(), alle = tabellenJahr() === 'alle';
+  if (!liste.length) return '<p class="leer">Keine passenden Flüge.</p>';
+  const zeilen = liste.slice(0, S.anzahl).map(f => {
+    const wind = bewerte(f.wind, f.wind?.limit);
+    const regel = pruefeRegel(f.datum, f.von, f.bis, f.ort).verstoss;
+    const zeichen = (regel ? `<span title="${esc(regel)}">⛔</span>` : '') + (warnt(wind) ? '<span title="Windlimit überschritten">⚠️</span>' : '');
+    return `<tr data-flug="${esc(f.id)}" tabindex="0"><td>${esc(f.datum.slice(8, 10))}.${esc(f.datum.slice(5, 7))}.${alle ? esc(f.datum.slice(2, 4)) : ''}${zeichen ? `<div>${zeichen}</div>` : ''}</td>
+      <td>${esc(pilotVon(f.pilotId)?.name ?? '?')}</td><td>${esc(modellVon(f.modellId)?.name ?? '?')}${f.ort?.name ? `<small>${esc(f.ort.name)}</small>` : ''}</td>
+      <td>${esc(f.von)}<br>${esc(f.bis)}</td><td>${flugMinuten(f)}</td></tr>`;
+  }).join('');
+  const rest = liste.length - S.anzahl;
+  return `<p class="summe"><strong>${liste.length}</strong> ${liste.length === 1 ? 'Flug' : 'Flüge'} · <strong>${dauerText(summe(liste))}</strong></p>
+    <table class="fluege"><thead><tr><th>Tag</th><th>Pilot</th><th>Flugzeug</th><th>Von<br>Bis</th><th>Min.</th></tr></thead><tbody>${zeilen}</tbody></table>
+    ${rest > 0 ? `<button type="button" class="knopf zweit breit" data-akt="mehrzeigen">Weitere anzeigen (${rest})</button>` : ''}
+    <p class="leise">Zeile antippen zum Ändern. ⛔ Flugverbot bzw. außerhalb der Flugzeit · ⚠️ Windlimit überschritten</p>`;
+}
+
+function ansichtFluege() {
+  if (!S.fluege.length) {
+    return `${werFliegtHtml()}<p class="leer">Noch keine Flüge erfasst.<br>${S.modelle.length ? 'Tippe oben auf „+ Flug“.' : 'Lege zuerst unter „Modelle“ ein Flugzeug an.'}</p>`;
+  }
+  const aktuell = heuteText().slice(0, 4);
+  const jahre = [...new Set([aktuell, ...S.fluege.map(f => f.datum.slice(0, 4))])].sort().reverse();
+  const jahr = tabellenJahr();
+  return `${werFliegtHtml()}<h2>Alle Eintragungen</h2>
+    <div class="filter"><select id="jahr" aria-label="Jahr">${jahre.map(j => `<option ${j === jahr ? 'selected' : ''}>${esc(j)}</option>`).join('')}<option value="alle" ${jahr === 'alle' ? 'selected' : ''}>Alle Jahre</option></select>
+    <input id="suche" type="search" placeholder="Suchen …" aria-label="Suchen" autocomplete="off" value="${esc(S.suche)}"></div>
+    <div id="tabelle">${tabelleHtml()}</div>`;
+}
+
+function ansichtModelle() {
+  if (!S.modelle.length) return '<p class="leer">Noch keine Modelle.<br>Tippe oben auf „+ Modell“.</p>';
+  return KATEGORIEN.map(k => {
+    const liste = S.modelle.filter(m => m.kategorie === k).sort(nachName);
+    if (!liste.length) return '';
+    return `<h2>${esc(k)}</h2><div class="liste">${liste.map(m => `<button type="button" class="zeile" data-modell="${esc(m.id)}">${bildHtml(m)}
+      <span class="mitte"><strong>${esc(m.name)}</strong><small>${m.spannweite != null ? zahlText(m.spannweite, 'cm') : ''}${m.gewicht != null ? ` · ${zahlText(m.gewicht, 'g')}` : ''}</small>
+      ${statusHtml(modellWind(m))}</span></button>`).join('')}</div>`;
+  }).join('');
+}
+
+function ansichtWind() {
+  const ort = S.config.ort;
+  const gpsInfo = ort?.zeit ? `<div class="leise">GPS ${ort.lat.toFixed(5)}, ${ort.lon.toFixed(5)} · Genauigkeit ±${esc(ort.genauigkeit)} m<br>Bestimmt am ${esc(datumText(tagText(new Date(ort.zeit))))} um ${uhrText(new Date(ort.zeit))} Uhr</div>` : '';
+  const ortKarte = `<h2>Standort</h2><div class="karte"><strong>${ort ? esc(ort.name) : 'Noch kein Standort bestimmt'}</strong>${gpsInfo}
+    ${ort ? `<div><a href="https://www.openstreetmap.org/?mlat=${Number(ort.lat)}&amp;mlon=${Number(ort.lon)}#map=15/${Number(ort.lat)}/${Number(ort.lon)}" target="_blank" rel="noopener">Auf der Karte zeigen</a></div>` : ''}
+    <div class="knopfreihe" style="margin-top:10px"><button type="button" class="knopf zweit" data-akt="gps">Standort bestimmen</button>
+    <button type="button" class="knopf zweit" data-akt="ortsuche">Ort suchen</button>
+    ${ort ? '<button type="button" class="knopf zweit" data-akt="ortname">Namen ändern</button>' : ''}</div></div>`;
+  if (!ort) return `${regelHeute()}<p class="leer">Bestimme Deinen Standort, damit die Winddaten geladen werden.</p>${ortKarte}`;
+  const w = windHeute();
+  let html = regelHeute() + (S.windFehler ? `<div class="fehler">${esc(S.windFehler)}</div>` : '');
+  if (!w) {
+    html += `<p class="leer">${S.windLaedt ? 'Winddaten werden geladen …' : 'Keine aktuellen Winddaten.'}</p>`;
+  } else {
+    const j = w.jetzt;
+    html += `<div class="karte"><div class="windgross"><div><small class="leise">Wind km/h</small><b>${kmh(j.mittel)}</b></div>
+      <div><small class="leise">Böen km/h</small><b>${kmh(j.boe)}</b></div>
+      <div><small class="leise">aus</small><b>${richtungText(j.richtung)}${j.richtung != null ? ` <span class="pfeil" style="transform:rotate(${(Number(j.richtung) + 180) % 360}deg)">↑</span>` : ''}</b></div></div>
+      <p class="leise" style="margin:6px 0 0;text-align:center">Stand ${uhrText(new Date(w.geladen))} Uhr · Messhöhe 10 m · Vorhersagemodell, keine Messung vor Ort</p></div>`;
+  }
+  html += `<button type="button" class="knopf breit" data-akt="windneu" ${S.windLaedt ? 'disabled' : ''}>${S.windLaedt ? 'Lädt …' : 'Wind aktualisieren'}</button>`;
+  if (w && S.modelle.length) {
+    const rang = { rot: 0, gruen: 1, grau: 2 };
+    const liste = S.modelle.map(m => ({ m, s: modellWind(m) })).sort((a, b) => rang[a.s.status] - rang[b.s.status] || nachName(a.m, b.m));
+    html += `<h2>Meine Modelle jetzt</h2><div class="liste">${liste.map(({ m, s }) => `<button type="button" class="zeile" data-modell="${esc(m.id)}">${bildHtml(m)}
+      <span class="mitte"><strong>${esc(m.name)}</strong>${statusHtml(s)}</span></button>`).join('')}</div>`;
+  }
+  if (w) {
+    const gewaehlt = modellVon(S.windModell);
+    html += `<h2>Tagesverlauf</h2><div class="karte"><label>Limit prüfen für<select id="windModell"><option value="">– kein Modell –</option>
+      ${[...S.modelle].filter(m => m.maxWind != null).sort(nachName).map(m => `<option value="${esc(m.id)}" ${m.id === S.windModell ? 'selected' : ''}>${esc(m.name)} (max. ${zahlText(m.maxWind)} km/h)</option>`).join('')}</select></label>
+      <table><tr><th>Uhrzeit</th><th>Wind</th><th>Böen</th><th>aus</th></tr>${w.stunden.map(s => {
+        const limit = gewaehlt?.maxWind;
+        const nacht = w.unter && (s.zeit + 3600000 <= w.auf || s.zeit > w.unter);
+        const jetzt = Date.now() >= s.zeit && Date.now() < s.zeit + 3600000;
+        return `<tr class="${nacht ? 'nacht' : ''} ${jetzt ? 'jetzt' : ''}"><td>${uhrText(new Date(s.zeit))}</td>
+          <td class="${limit != null && s.mittel > limit ? 'rot' : ''}">${kmh(s.mittel)}</td>
+          <td>${kmh(s.boe)}</td><td>${richtungText(s.richtung)}</td></tr>`;
+      }).join('')}</table><p class="leise">Blasse Zeilen: vor Sonnenaufgang bzw. nach Sonnenuntergang. Werte in km/h.</p></div>`;
+  }
+  return html + ortKarte;
+}
+
+function gefiltert() {
+  const heute = heuteText();
+  const vor6 = new Date(); vor6.setDate(vor6.getDate() - 6);
+  const passt = {
+    heute: f => f.datum === heute,
+    woche: f => f.datum >= tagText(vor6) && f.datum <= heute,
+    monat: f => f.datum.startsWith(heute.slice(0, 7)),
+    jahr: f => f.datum.startsWith(heute.slice(0, 4)),
+    alle: () => true
+  }[S.zeitraum];
+  return S.fluege.filter(f => passt(f) && (!S.uPilot || f.pilotId === S.uPilot));
+}
+
+function gruppen(fluege, schluessel) {
+  const karte = new Map();
+  for (const f of fluege) {
+    const k = schluessel(f);
+    if (!karte.has(k)) karte.set(k, []);
+    karte.get(k).push(f);
+  }
+  return [...karte].map(([k, liste]) => ({ k, anzahl: liste.length, min: summe(liste) }));
+}
+
+function gruppenHtml(titel, eintraege, name, bild) {
+  const max = Math.max(1, ...eintraege.map(e => e.min));
+  return `<h2>${titel}</h2><div class="liste">${eintraege.map(e => `<div class="zeile">${bild ? bild(e.k) : ''}
+    <span class="mitte"><strong>${esc(name(e.k))}</strong><div class="balken" style="width:${Math.max(2, Math.round(e.min / max * 100))}%"></div></span>
+    <span class="rechts">${dauerText(e.min)}<small>${e.anzahl} ${e.anzahl === 1 ? 'Flug' : 'Flüge'}</small></span></div>`).join('')}</div>`;
+}
+
+function ansichtUebersicht() {
+  const namen = { heute: 'Heute', woche: '7 Tage', monat: 'Monat', jahr: 'Jahr', alle: 'Gesamt' };
+  const liste = gefiltert();
+  let html = `<div class="segmente">${Object.entries(namen).map(([k, v]) => `<button type="button" data-zeitraum="${k}" class="${S.zeitraum === k ? 'aktiv' : ''}">${v}</button>`).join('')}</div>
+    <label>Pilot<select id="uPilot"><option value="">Alle Piloten</option>${[...S.pilots].sort(nachName).map(p => `<option value="${esc(p.id)}" ${p.id === S.uPilot ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+    <div class="kacheln"><div><small class="leise">Flüge</small><b>${liste.length}</b></div>
+    <div><small class="leise">Flugzeit</small><b>${dauerText(summe(liste))}</b></div>
+    <div><small class="leise">Flugtage</small><b>${new Set(liste.map(f => f.datum)).size}</b></div>
+    <div><small class="leise">mit Windwarnung</small><b>${liste.filter(f => warnt(bewerte(f.wind, f.wind?.limit))).length}</b></div></div>`;
+  if (!liste.length) return html + '<p class="leer">Keine Flüge in diesem Zeitraum.</p>';
+  const nachZeit = (a, b) => b.min - a.min;
+  html += gruppenHtml('Je Pilot', gruppen(liste, f => f.pilotId).sort(nachZeit), k => pilotVon(k)?.name ?? 'Unbekannt');
+  html += gruppenHtml('Je Modell', gruppen(liste, f => f.modellId).sort(nachZeit), k => modellVon(k)?.name ?? 'Unbekannt', k => bildHtml(modellVon(k)));
+  html += gruppenHtml('Je Kategorie', gruppen(liste, f => modellVon(f.modellId)?.kategorie ?? 'Unbekannt').sort(nachZeit), k => k);
+  if (liste.some(f => f.ort?.name)) html += gruppenHtml('Je Standort', gruppen(liste, f => f.ort?.name || 'Ohne Standort').sort(nachZeit), k => k);
+  const lang = S.zeitraum === 'jahr' || S.zeitraum === 'alle';
+  html += gruppenHtml(lang ? 'Je Monat' : 'Je Tag',
+    gruppen(liste, f => f.datum.slice(0, lang ? 7 : 10)).sort((a, b) => b.k.localeCompare(a.k)),
+    k => lang ? new Date(k + '-15T12:00:00').toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }) : datumText(k));
+  return html + '<button type="button" class="knopf breit" data-akt="csv">Diese Flüge als Tabelle (CSV) exportieren</button>';
+}
+
+function ansichtMehr() {
+  const installiert = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  return `<h2>Piloten</h2><div class="liste">${[...S.pilots].sort(nachName).map(p => {
+      const eigene = S.fluege.filter(f => f.pilotId === p.id);
+      return `<button type="button" class="zeile" data-pilot="${esc(p.id)}"><span class="mitte"><strong>${esc(p.name)}</strong></span><span class="rechts">${dauerText(summe(eigene))}<small>${eigene.length} ${eigene.length === 1 ? 'Flug' : 'Flüge'}</small></span></button>`;
+    }).join('')}<button type="button" class="zeile" data-akt="neuerpilot" style="color:var(--akzent)">+ Pilot hinzufügen</button></div>
+    <h2>Flugzeiten im Jahr</h2><div class="liste">${ZEITRAEUME.map(z => `<div class="zeile"><span class="mitte"><strong>${z.zeit}${z === zeitraumVon(heuteText()) ? ' <span class="status grau">jetzt</span>' : ''}</strong><small>${REGELTEXT[z.art]}</small></span></div>`).join('')}</div>
+    <h2>Datensicherung</h2><div class="karte"><p style="margin-top:0">Deine Daten liegen nur auf diesem Gerät. Sichere sie regelmäßig als Datei, z. B. in die App „Dateien“ oder iCloud Drive.</p>
+    <p class="leise">Letzte Sicherung: ${S.config.letzteSicherung ? esc(datumText(S.config.letzteSicherung)) : 'noch nie'}</p>
+    <button type="button" class="knopf breit" data-akt="sichern">Sicherung exportieren</button>
+    <label class="knopf zweit breit" style="display:block;text-align:center;font-size:16px;color:var(--text)">Sicherung einlesen<input type="file" id="einlesen" accept=".json,application/json" hidden></label></div>
+    ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.3<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+}
+
+function render() {
+  $('#titel').textContent = TITEL[S.tab];
+  const knopf = $('#kopfKnopf');
+  const aktion = { fluege: ['+ Flug', 'neuerflug'], modelle: ['+ Modell', 'neuesmodell'] }[S.tab];
+  knopf.hidden = !aktion;
+  if (aktion) { knopf.textContent = aktion[0]; knopf.className = 'knopf'; knopf.dataset.akt = aktion[1]; }
+  const ansicht = { fluege: ansichtFluege, modelle: ansichtModelle, wind: ansichtWind, uebersicht: ansichtUebersicht, mehr: ansichtMehr }[S.tab];
+  const sucheAktiv = document.activeElement?.id === 'suche' ? document.activeElement.selectionStart : null;
+  const regel = S.tab === 'fluege' || (S.tab === 'modelle' && zeitraumVon(heuteText()).art === 'verbot') ? regelHeute() : '';
+  $('#inhalt').innerHTML = regel + (S.tab === 'fluege' || S.tab === 'modelle' ? windBanner() : '') + ansicht();
+  document.documentElement.style.setProperty('--kopf', $('header').offsetHeight + 'px');
+  if (sucheAktiv !== null && $('#suche')) { $('#suche').focus(); $('#suche').setSelectionRange(sucheAktiv, sucheAktiv); }
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('aktiv', b.dataset.tab === S.tab));
+  const zahl = S.modelle.filter(m => warnt(modellWind(m).status)).length;
+  $('#windZahl').hidden = !zahl;
+  $('#windZahl').textContent = zahl;
+}
+
+/* ---------- Formulare ---------- */
+function flugFormular(id, vorgabe) {
+  const alt = S.fluege.find(f => f.id === id);
+  if (!alt && !S.modelle.length) {
+    frage('Bitte lege zuerst ein Modell an.', 'Modell anlegen').then(ja => { if (ja) modellFormular(); });
+    return;
+  }
+  const jetzt = new Date();
+  const f = alt || { datum: heuteText(), von: uhrText(jetzt), bis: '', pilotId: aktiverPilot() || S.config.letzterPilot, modellId: aktivesModell()?.id, notiz: '', ort: ortKurz(S.config.ort), ...vorgabe };
+  const pilotDa = pilotVon(f.pilotId) ? f.pilotId : (S.pilots[0]?.id ?? 'neu');
+  const b = blatt(alt ? 'Flug bearbeiten' : 'Neuer Flug', `
+    <label>Pilot (wer fliegt)<select name="pilot">${[...S.pilots].sort(nachName).map(p => `<option value="${esc(p.id)}" ${p.id === pilotDa ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}<option value="neu" ${pilotDa === 'neu' ? 'selected' : ''}>+ Neuer Pilot …</option></select></label>
+    <label id="neuName">Name des neuen Piloten<input name="pilotName" autocomplete="off"></label>
+    <label>Flugzeug<select name="modell">${[...S.modelle].sort(nachName).map(m => `<option value="${esc(m.id)}" ${m.id === f.modellId ? 'selected' : ''}>${esc(m.name)} (${esc(m.kategorie)})</option>`).join('')}</select></label>
+    <label>Tag<input type="date" name="datum" value="${esc(f.datum)}"></label>
+    <div class="paar">${['von', 'bis'].map(n => `<div class="zeitfeld"><label>${n === 'von' ? 'Von' : 'Bis'}<input type="text" name="${n}" value="${esc(f[n])}" inputmode="numeric" maxlength="5" placeholder="z. B. 1630" autocomplete="off"></label>
+    <button type="button" class="knopf zweit" data-jetzt="${n}">Jetzt</button></div>`).join('')}</div>
+    <p class="leise" style="margin-top:0">Uhrzeit einfach als Zahl eingeben: 16 = 16:00, 1630 = 16:30</p>
+    <div class="karte">Flugdauer: <strong id="dauer">–</strong></div>
+    <div id="flugRegel"></div>
+    <label>Standort<input name="ort" value="${esc(f.ort?.name)}" autocomplete="off"></label>
+    <div id="flugWind"></div>
+    <label>Notiz<textarea name="notiz" rows="3">${esc(f.notiz)}</textarea></label>
+    ${alt ? '<button type="button" class="knopf gefahr breit" id="weg">Flug löschen</button>' : ''}`, sichern);
+
+  const feld = n => b.q(`[name=${n}]`);
+  const zeit = n => zeitLesen(feld(n).value);
+  const schluessel = () => `${feld('datum').value}|${zeit('von')}|${zeit('bis')}`;
+  // Von Hand geänderter Name: ohne Koordinaten, Wind und Sonne gelten dann für den gemerkten Standort.
+  const flugOrt = () => {
+    const name = feld('ort').value.trim();
+    return !name ? null : name === f.ort?.name ? f.ort : { name, lat: null, lon: null };
+  };
+  const altSchluessel = alt ? `${alt.datum}|${alt.von}|${alt.bis}` : '';
+  let windStand = { schluessel: '', wind: null, fehler: '', versprechen: null };
+
+  function windHolen() {
+    const datum = feld('datum').value, von = zeit('von'), bis = zeit('bis') || von;
+    const s = schluessel();
+    if (windStand.schluessel === s && !windStand.fehler) return windStand.versprechen;
+    windStand = { schluessel: s, wind: null, fehler: '', versprechen: Promise.resolve() };
+    if (s === altSchluessel && alt.wind) { windStand.wind = alt.wind; return windStand.versprechen; }
+    if (!datum || !von || minuten(bis) < minuten(von)) return windStand.versprechen;
+    const stand = windStand;
+    stand.laedt = true;
+    stand.versprechen = windFuerFlug(datum, von, bis, flugOrt())
+      .then(w => { stand.wind = w; })
+      .catch(e => { stand.fehler = e.message; })
+      .finally(() => { stand.laedt = false; if (stand === windStand && b.el.isConnected) windZeigen(); });
+    return stand.versprechen;
+  }
+  function windZeigen() {
+    const m = modellVon(feld('modell').value), w = windStand.wind;
+    let html;
+    if (w) {
+      const status = bewerte(w, m?.maxWind);
+      const kopf = { rot: '⚠️ Wind über dem Limit des Modells!', gruen: 'Wind innerhalb des Limits', grau: m?.maxWind == null ? 'Kein Windlimit beim Modell eingetragen' : 'Winddaten unvollständig' }[status];
+      html = `<div class="hinweis ${status}"><strong>${kopf}</strong>Wind bis ${kmh(w.mittel)} km/h, Böen bis ${kmh(w.boe)} km/h${m?.maxWind != null ? `, Limit ${zahlText(m.maxWind)} km/h` : ''}<br><small>${esc(w.ort)}</small></div>`;
+    } else {
+      html = `<div class="hinweis grau">${windStand.laedt ? 'Winddaten werden geladen …' : esc(windStand.fehler || 'Keine Winddaten')}</div>`;
+    }
+    b.q('#flugWind').innerHTML = html;
+  }
+  function aktualisieren() {
+    b.q('#neuName').hidden = feld('pilot').value !== 'neu';
+    const von = zeit('von'), bis = zeit('bis'), datum = feld('datum').value;
+    const d = von && bis ? minuten(bis) - minuten(von) : null;
+    b.q('#dauer').textContent = d == null ? '–' : d > 0 ? dauerText(d) : '„Bis“ muss nach „Von“ liegen';
+    b.q('#flugRegel').innerHTML = datum ? regelHtml(pruefeRegel(datum, von, bis, flugOrt())) : '';
+  }
+  async function sichern() {
+    const datum = feld('datum').value, von = zeit('von'), bis = zeit('bis');
+    let pilotId = feld('pilot').value;
+    const neuerName = feld('pilotName').value.trim();
+    if (pilotId === 'neu' && !neuerName) return formFehler(b, 'Bitte den Namen des Piloten eingeben.');
+    if (!modellVon(feld('modell').value)) return formFehler(b, 'Bitte ein Flugzeug wählen.');
+    if (!datum) return formFehler(b, 'Bitte den Tag wählen.');
+    if (datum > heuteText()) return formFehler(b, 'Der Tag liegt in der Zukunft.');
+    if (!von || !bis) return formFehler(b, 'Bitte „Von“ und „Bis“ als Uhrzeit eingeben, z. B. 1630 oder 16:30.');
+    if (minuten(bis) <= minuten(von)) return formFehler(b, '„Bis“ muss nach „Von“ liegen. Flüge über Mitternacht bitte als zwei Flüge erfassen.');
+    await windHolen();
+    const m = modellVon(feld('modell').value);
+    // Wurden Tag und Zeit nicht geändert, bleiben gespeicherte Winddaten erhalten.
+    const unveraendert = alt && schluessel() === altSchluessel && alt.modellId === m.id;
+    const regel = pruefeRegel(datum, von, bis, flugOrt());
+    const limit = unveraendert && alt.wind && windStand.wind === alt.wind ? alt.wind.limit : m.maxWind;
+    const wind = windStand.wind ? { ...windStand.wind, limit } : null;
+    const status = bewerte(wind, limit);
+    const warnungen = [];
+    if (regel.verstoss) warnungen.push(`${regel.titel}\n${regel.text}`);
+    if (warnt(status)) warnungen.push(`⚠️ Wind ${kmh(wind.mittel)} km/h überschreitet das Limit von „${m.name}“ (${zahlText(limit)} km/h).`);
+    if (warnungen.length && !unveraendert) {
+      if (!await frage(`${warnungen.join('\n\n')}\n\nFlug trotzdem speichern?`, 'Speichern')) return false;
+    }
+    if (pilotId === 'neu') {
+      const vorhanden = S.pilots.find(p => p.name.toLowerCase() === neuerName.toLowerCase());
+      pilotId = vorhanden?.id ?? neueId();
+      if (!vorhanden) await speichern('pilots', { id: pilotId, name: neuerName });
+    }
+    await speichern('fluege', { id: alt?.id ?? neueId(), pilotId, modellId: m.id, datum, von, bis, notiz: feld('notiz').value.trim(), wind, ort: flugOrt() });
+    // Neuer Flug eines anderen Piloten: Auswahl "Wer fliegt?" mitziehen, damit der Eintrag sichtbar ist.
+    const auswahl = !alt && aktiverPilot() ? pilotId : S.config.aktiverPilot;
+    await configSpeichern({ letzterPilot: pilotId, letztesModell: m.id, aktiverPilot: auswahl, ...(alt ? {} : { aktivesModell: m.id }),
+      ...(vorgabe?.ausTimer ? { timer: null } : {}) });
+    if (!alt) { S.jahr = datum.slice(0, 4); S.suche = ''; }
+  }
+
+  b.q('form').addEventListener('input', aktualisieren);
+  b.q('form').addEventListener('change', e => {
+    // Erst nach dem Verlassen des Feldes umformatieren, nie während des Tippens.
+    if (['von', 'bis'].includes(e.target.name)) e.target.value = zeitLesen(e.target.value) || e.target.value;
+    aktualisieren();
+    if (['datum', 'von', 'bis'].includes(e.target.name)) windHolen();
+    windZeigen();
+  });
+  b.el.querySelectorAll('[data-jetzt]').forEach(k => k.onclick = e => {
+    e.preventDefault();
+    feld(k.dataset.jetzt).value = uhrText(new Date());
+    aktualisieren(); windHolen(); windZeigen();
+  });
+  if (alt) b.q('#weg').onclick = async () => {
+    if (!await frage('Diesen Flug wirklich löschen?', 'Löschen')) return;
+    await loeschen('fluege', alt.id);
+    b.schliessen(); render();
+  };
+  aktualisieren(); windHolen(); windZeigen();
+}
+
+function bildVerkleinern(datei, maxKante = 1280) {
+  return new Promise((ok, fehler) => {
+    const url = URL.createObjectURL(datei), img = new Image();
+    img.onload = () => {
+      const f = Math.min(1, maxKante / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * f));
+      c.height = Math.max(1, Math.round(img.naturalHeight * f));
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      ok(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); fehler(new Error('Das Bild konnte nicht gelesen werden.')); };
+    img.src = url;
+  });
+}
+
+function modellFormular(id, danach) {
+  const alt = modellVon(id);
+  const m = alt || { name: '', kategorie: KATEGORIEN[0], bild: '', notiz: '' };
+  let bild = m.bild || '', bildLaedt = Promise.resolve();
+  const zahlFeld = (name, titel, wert) => `<label>${titel}<input name="${name}" inputmode="decimal" value="${wert != null ? esc(String(wert).replace('.', ',')) : ''}"></label>`;
+  const b = blatt(alt ? 'Modell bearbeiten' : 'Neues Modell', `
+    <label>Name des Modells<input name="name" value="${esc(m.name)}" autocomplete="off"></label>
+    <label>Kategorie<select name="kategorie">${KATEGORIEN.map(k => `<option ${k === m.kategorie ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label>
+    <div id="vorschau"></div>
+    <div class="knopfreihe" style="margin-bottom:12px"><label class="knopf zweit" style="flex:1;margin:0;text-align:center;font-size:16px;color:var(--text)">Foto aufnehmen / wählen<input type="file" id="foto" accept="image/*" hidden></label>
+    <button type="button" class="knopf gefahr" id="fotoWeg" style="flex:0 0 auto">Foto entfernen</button></div>
+    <div class="paar">${zahlFeld('spannweite', 'Spannweite / Rotor-Ø (cm)', m.spannweite)}${zahlFeld('laenge', 'Länge (cm)', m.laenge)}
+    ${zahlFeld('gewicht', 'Gewicht (g)', m.gewicht)}${zahlFeld('maxWind', 'Max. Wind (km/h)', m.maxWind)}</div>
+    <label>Notiz<textarea name="notiz" rows="3">${esc(m.notiz)}</textarea></label>`, async () => {
+    await bildLaedt;
+    const wert = n => b.q(`[name=${n}]`).value;
+    const name = wert('name').trim();
+    if (!name) return formFehler(b, 'Bitte einen Namen eingeben.');
+    const zahlen = {};
+    for (const n of ['spannweite', 'laenge', 'gewicht', 'maxWind']) {
+      zahlen[n] = zahlLesen(wert(n));
+      if (Number.isNaN(zahlen[n])) return formFehler(b, 'Bitte bei Größe, Gewicht und Wind nur Zahlen eingeben, z. B. 2500 oder 12,5.');
+    }
+    const neu = { id: alt?.id ?? neueId(), name, kategorie: wert('kategorie'), bild, notiz: wert('notiz').trim(), ...zahlen };
+    await speichern('modelle', neu);
+    if (danach) danach(neu.id);
+  });
+  const zeigen = () => {
+    b.q('#vorschau').innerHTML = bild ? `<img class="grossbild" src="${esc(bild)}" alt="Foto des Modells">` : '';
+    b.q('#fotoWeg').hidden = !bild;
+  };
+  b.q('#foto').onchange = e => {
+    const datei = e.target.files[0];
+    if (!datei) return;
+    bildLaedt = bildVerkleinern(datei).then(d => { bild = d; zeigen(); }).catch(f => { formFehler(b, f.message); });
+    e.target.value = '';
+  };
+  b.q('#fotoWeg').onclick = () => { bild = ''; zeigen(); };
+  zeigen();
+}
+
+function modellDetail(id) {
+  const m = modellVon(id);
+  if (!m) return;
+  const eigene = S.fluege.filter(f => f.modellId === id).sort(neuesteZuerst);
+  const s = modellWind(m);
+  const zeile = (k, v) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`;
+  const b = blatt(m.name, `
+    ${m.bild ? `<img class="grossbild" src="${esc(m.bild)}" alt="Foto von ${esc(m.name)}">` : ''}
+    <div class="hinweis ${s.status}"><strong>${esc(s.text)}</strong>${windHeute() ? `Jetzt ${kmh(windHeute().jetzt.mittel)} km/h, Böen ${kmh(windHeute().jetzt.boe)} km/h` : ''}</div>
+    <div class="karte"><table>${zeile('Kategorie', m.kategorie)}${zeile('Spannweite / Rotor-Ø', zahlText(m.spannweite, 'cm'))}${zeile('Länge', zahlText(m.laenge, 'cm'))}
+    ${zeile('Gewicht', zahlText(m.gewicht, 'g'))}${zeile('Max. Wind', zahlText(m.maxWind, 'km/h'))}${zeile('Flüge', eigene.length)}${zeile('Flugzeit gesamt', dauerText(summe(eigene)))}</table>
+    ${m.notiz ? `<p style="white-space:pre-wrap">${esc(m.notiz)}</p>` : ''}</div>
+    <button type="button" class="knopf breit" id="aendern">Bearbeiten</button>
+    <button type="button" class="knopf gefahr breit" id="weg">Modell löschen</button>
+    ${eigene.length ? `<h2>Letzte Flüge</h2><div class="liste">${eigene.slice(0, 10).map(f => `<div class="zeile"><span class="mitte"><strong>${esc(datumText(f.datum))}</strong><small>${esc(pilotVon(f.pilotId)?.name ?? '')}</small></span><span class="rechts">${esc(f.von)}–${esc(f.bis)}<small>${dauerText(flugMinuten(f))}</small></span></div>`).join('')}</div>` : ''}`);
+  b.q('#aendern').onclick = () => { b.schliessen(); modellFormular(id, modellDetail); };
+  b.q('#weg').onclick = async () => {
+    if (S.config.timer?.modellId === id) return frage('Mit diesem Modell läuft gerade der Timer.', 'OK', false);
+    if (eigene.length) return frage(`„${m.name}“ hat ${eigene.length} gespeicherte Flüge und kann deshalb nicht gelöscht werden. Lösche zuerst diese Flüge.`, 'OK', false);
+    if (!await frage(`Modell „${m.name}“ wirklich löschen?`, 'Löschen')) return;
+    await loeschen('modelle', id);
+    b.schliessen(); render();
+  };
+}
+
+function pilotFormular(id, danach) {
+  const alt = pilotVon(id);
+  const b = blatt(alt ? 'Pilot bearbeiten' : 'Neuer Pilot', `<label>Name<input name="name" value="${esc(alt?.name)}" autocomplete="off"></label>
+    ${alt ? '<button type="button" class="knopf gefahr breit" id="weg">Pilot löschen</button>' : ''}`, async () => {
+    const name = b.q('[name=name]').value.trim();
+    if (!name) return formFehler(b, 'Bitte einen Namen eingeben.');
+    if (S.pilots.some(p => p.id !== alt?.id && p.name.toLowerCase() === name.toLowerCase())) return formFehler(b, 'Diesen Piloten gibt es schon.');
+    const neu = { id: alt?.id ?? neueId(), name };
+    await speichern('pilots', neu);
+    if (danach) await danach(neu.id);
+  });
+  if (alt) b.q('#weg').onclick = async () => {
+    const n = S.fluege.filter(f => f.pilotId === id).length;
+    if (S.config.timer?.pilotId === id) return frage('Für diesen Piloten läuft gerade der Timer.', 'OK', false);
+    if (n) return frage(`„${alt.name}“ hat ${n} gespeicherte Flüge und kann deshalb nicht gelöscht werden.`, 'OK', false);
+    if (!await frage(`Pilot „${alt.name}“ wirklich löschen?`, 'Löschen')) return;
+    await loeschen('pilots', id);
+    b.schliessen(); render();
+  };
+}
+
+/* ---------- Standort ---------- */
+async function ortSetzen(ort) {
+  await configSpeichern({ ort });
+  S.heute = null; S.windFehler = '';
+  render();
+  windLaden(true);
+}
+/** Ortsname zur gerade gemessenen Position. Der Dienst darf laut seinen Nutzungsregeln
+    nur mit der aktuellen Position dieses Geräts aufgerufen werden, nie mit gespeicherten Koordinaten. */
+async function ortsname(lat, lon) {
+  const j = await holeJson('https://api.bigdatacloud.net/data/reverse-geocode-client?' +
+    new URLSearchParams({ latitude: lat, longitude: lon, localityLanguage: 'de' }));
+  const teile = [...new Set([j.locality, j.city].filter(Boolean))];
+  return teile.join(', ') || j.principalSubdivision || '';
+}
+function entfernungMeter(a, b) {
+  const rad = Math.PI / 180;
+  const x = (b.lon - a.lon) * rad * Math.cos((a.lat + b.lat) / 2 * rad), y = (b.lat - a.lat) * rad;
+  return Math.hypot(x, y) * 6371000;
+}
+
+let gpsLaeuft = false;
+function gpsOrt() {
+  if (!navigator.geolocation) return meldung('Standort wird nicht unterstützt.');
+  if (gpsLaeuft) return;
+  gpsLaeuft = true;
+  meldung('Standort wird ermittelt …');
+  navigator.geolocation.getCurrentPosition(async p => {
+    try {
+      const { latitude: lat, longitude: lon, accuracy } = p.coords;
+      const vorher = S.config.ort;
+      const ort = { name: `${lat.toFixed(4)}, ${lon.toFixed(4)}`, lat, lon, genauigkeit: Math.round(accuracy), zeit: Date.now() };
+      // Selbst vergebenen Namen behalten, solange man am selben Platz ist.
+      const gleicherPlatz = vorher?.eigenerName && entfernungMeter(vorher, ort) < 500;
+      if (gleicherPlatz) Object.assign(ort, { name: vorher.name, eigenerName: true });
+      await ortSetzen(ort);   // Position sofort merken, auch ohne Internet
+      if (gleicherPlatz) return meldung(`Standort gemerkt: ${ort.name}`);
+      let name = '';
+      try { name = await ortsname(lat, lon); } catch (e) { console.warn('Ortsname:', e.message); }
+      if (S.config.ort?.zeit !== ort.zeit || S.config.ort.eigenerName) return;   // inzwischen geändert
+      if (!name) return meldung('Standort gemerkt. Für den Ortsnamen mit Internet erneut tippen.');
+      await configSpeichern({ ort: { ...S.config.ort, name } });
+      render();
+      meldung(`Standort gemerkt: ${name}`);
+    } catch (e) {
+      console.error(e); meldung('Standort konnte nicht gespeichert werden.');
+    } finally { gpsLaeuft = false; }
+  }, fehler => {
+    gpsLaeuft = false;
+    if (fehler.code === 1) frage('Der Zugriff auf den Standort wurde nicht erlaubt.\n\nAuf dem iPhone: Einstellungen > Datenschutz & Sicherheit > Ortungsdienste einschalten und für Safari-Websites bzw. FlugDaten „Beim Verwenden“ erlauben. Dann die App neu öffnen.', 'OK', false);
+    else meldung('Standort nicht verfügbar. Bitte im Freien erneut versuchen.');
+  }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+}
+
+function ortUmbenennen() {
+  if (!S.config.ort) return;
+  const b = blatt('Namen des Standorts', `<label>Name<input name="name" value="${esc(S.config.ort.name)}" autocomplete="off"></label>`, async () => {
+    const name = b.q('[name=name]').value.trim();
+    if (!name) return formFehler(b, 'Bitte einen Namen eingeben.');
+    await configSpeichern({ ort: { ...S.config.ort, name, eigenerName: true } });
+  });
+}
+function ortSuche() {
+  let treffer = [];
+  const b = blatt('Ort suchen', `<label>Ortsname<input name="suche" type="search" enterkeyhint="search" autocomplete="off" placeholder="z. B. Wolfsburg"></label>
+    <button type="button" class="knopf breit" id="los">Suchen</button><div id="treffer" style="margin-top:12px"></div>`);
+  const suchen = async () => {
+    const name = b.q('[name=suche]').value.trim();
+    if (name.length < 2) return;
+    const ziel = b.q('#treffer');
+    ziel.innerHTML = '<p class="leer">Suche …</p>';
+    try {
+      const json = await holeJson('https://geocoding-api.open-meteo.com/v1/search?' + new URLSearchParams({ name, count: 10, language: 'de' }));
+      treffer = json.results || [];
+      ziel.innerHTML = treffer.length ? `<div class="liste">${treffer.map((t, i) => `<button type="button" class="zeile" data-i="${i}"><span class="mitte"><strong>${esc(t.name)}</strong><small>${esc([t.admin3, t.admin1, t.country].filter(Boolean).join(', '))}</small></span></button>`).join('')}</div>` : '<p class="leer">Nichts gefunden.</p>';
+    } catch (e) { ziel.innerHTML = `<div class="fehler">${esc(e.message)}</div>`; }
+  };
+  b.q('#los').onclick = suchen;
+  b.q('form').onsubmit = e => { e.preventDefault(); suchen(); };
+  b.q('#treffer').onclick = e => {
+    const k = e.target.closest('[data-i]');
+    if (!k) return;
+    const t = treffer[k.dataset.i];
+    b.schliessen();
+    ortSetzen({ name: t.name, lat: t.latitude, lon: t.longitude });
+  };
+}
+
+/* ---------- Export und Sicherung ---------- */
+async function dateiAusgeben(name, typ, inhalt) {
+  const datei = new File([inhalt], name, { type: typ });
+  if (navigator.canShare?.({ files: [datei] })) {
+    try { await navigator.share({ files: [datei] }); return true; }
+    catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(datei);
+  a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  return true;
+}
+function csvExport() {
+  const zelle = v => {
+    let t = String(v ?? '');
+    if (/^[=+\-@]/.test(t)) t = "'" + t;   // verhindert, dass Excel Text als Formel ausführt
+    return `"${t.replace(/"/g, '""')}"`;
+  };
+  const kopf = ['Tag', 'Pilot', 'Flugzeug', 'Kategorie', 'Von', 'Bis', 'Dauer (min)', 'Wind max (km/h)', 'Böen max (km/h)', 'Limit (km/h)', 'Flugzeitregel', 'Standort', 'Notiz'];
+  const zeilen = gefiltert().sort(neuesteZuerst).map(f => {
+    const m = modellVon(f.modellId);
+    const z = v => v == null ? '' : String(v).replace('.', ',');
+    return [datumText(f.datum), pilotVon(f.pilotId)?.name, m?.name, m?.kategorie, f.von, f.bis, flugMinuten(f), z(f.wind?.mittel), z(f.wind?.boe), z(f.wind?.limit), pruefeRegel(f.datum, f.von, f.bis, f.ort).verstoss, f.ort?.name, f.notiz];
+  });
+  dateiAusgeben(`Fluege_${heuteText()}.csv`, 'text/csv', '﻿' + [kopf, ...zeilen].map(z => z.map(zelle).join(';')).join('\r\n'));
+}
+async function sicherungExportieren() {
+  const daten = { app: 'FlugDatenErfassung', version: 1, erstellt: new Date().toISOString(), pilots: S.pilots, modelle: S.modelle, fluege: S.fluege, config: S.config };
+  if (await dateiAusgeben(`FlugDaten_Sicherung_${heuteText()}.json`, 'application/json', JSON.stringify(daten))) {
+    await configSpeichern({ letzteSicherung: heuteText() });
+    render();
+  }
+}
+
+/** Prüft eine Sicherungsdatei und übernimmt nur bekannte Felder mit gültigen Werten. */
+function sicherungPruefen(d) {
+  const ungueltig = () => { throw new Error('Das ist keine gültige Sicherung von FlugDatenErfassung.'); };
+  if (!d || d.app !== 'FlugDatenErfassung' || !LISTEN.every(n => Array.isArray(d[n]))) ungueltig();
+  const text = v => typeof v === 'string' ? v : '';
+  const pflicht = v => typeof v === 'string' && v ? v : ungueltig();
+  const zahl = v => typeof v === 'number' && Number.isFinite(v) ? v : null;
+  const muster = (v, r) => r.test(v) ? v : ungueltig();
+  const pilots = d.pilots.map(p => ({ id: pflicht(p.id), name: pflicht(p.name) }));
+  const modelle = d.modelle.map(m => ({
+    id: pflicht(m.id), name: pflicht(m.name), kategorie: KATEGORIEN.includes(m.kategorie) ? m.kategorie : ungueltig(),
+    bild: /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(m.bild) ? m.bild : '', notiz: text(m.notiz),
+    spannweite: zahl(m.spannweite), laenge: zahl(m.laenge), gewicht: zahl(m.gewicht), maxWind: zahl(m.maxWind)
+  }));
+  const zeit = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const fluege = d.fluege.map(f => ({
+    id: pflicht(f.id), pilotId: pflicht(f.pilotId), modellId: pflicht(f.modellId),
+    datum: muster(f.datum, /^\d{4}-\d{2}-\d{2}$/), von: muster(f.von, zeit), bis: muster(f.bis, zeit), notiz: text(f.notiz),
+    wind: f.wind ? { mittel: zahl(f.wind.mittel), boe: zahl(f.wind.boe), limit: zahl(f.wind.limit), ort: text(f.wind.ort) } : null,
+    ort: text(f.ort?.name) ? { name: f.ort.name, ...(zahl(f.ort.lat) !== null && zahl(f.ort.lon) !== null ? { lat: f.ort.lat, lon: f.ort.lon } : { lat: null, lon: null }) } : null
+  }));
+  const c = d.config || {}, o = c.ort;
+  const config = { id: 'config', letzterPilot: text(c.letzterPilot), letztesModell: text(c.letztesModell), aktiverPilot: text(c.aktiverPilot), aktivesModell: text(c.aktivesModell), letzteSicherung: text(c.letzteSicherung).match(/^\d{4}-\d{2}-\d{2}$/)?.[0] ?? '' };
+  if (o && zahlOk(o.lat) && zahlOk(o.lon)) config.ort = { name: text(o.name), lat: o.lat, lon: o.lon,
+    ...(zahlOk(o.zeit) && zahlOk(o.genauigkeit) ? { zeit: o.zeit, genauigkeit: o.genauigkeit } : {}), ...(o.eigenerName === true ? { eigenerName: true } : {}) };
+  return { pilots, modelle, fluege, config };
+  function zahlOk(v) { return zahl(v) !== null; }
+}
+async function sicherungEinlesen(datei) {
+  try {
+    let roh;
+    try { roh = JSON.parse(await datei.text()); } catch { throw new Error('Die Datei kann nicht gelesen werden.'); }
+    const d = sicherungPruefen(roh);
+    if (!await frage(`Sicherung einlesen?\n\n${d.fluege.length} Flüge, ${d.modelle.length} Modelle, ${d.pilots.length} Piloten.\n\nAlle jetzigen Daten werden dabei ersetzt.${S.config.timer ? '\nDie laufende Zeitmessung wird verworfen.' : ''}`, 'Ersetzen')) return;
+    await transaktion([...LISTEN, 'config'], t => {
+      for (const n of LISTEN) { const s = t.objectStore(n); s.clear(); d[n].forEach(x => s.put(x)); }
+      const c = t.objectStore('config'); c.clear(); c.put(d.config);
+    });
+    await datenLaden();
+    S.heute = null; S.uPilot = ''; S.windModell = '';
+    render(); windLaden(true);
+    meldung('Sicherung wurde eingelesen.');
+  } catch (e) {
+    await frage(e.message || 'Einlesen fehlgeschlagen.', 'OK', false);
+  }
+}
+
+/* ---------- Start ---------- */
+document.addEventListener('click', e => {
+  const k = e.target.closest('#tabs button, header button, #inhalt button, #inhalt tr[data-flug]');
+  if (!k) return;
+  const d = k.dataset;
+  if (d.tab) { S.tab = d.tab; render(); scrollTo(0, 0); windLaden(); }
+  else if (d.flug) flugFormular(d.flug);
+  else if (d.modell) modellDetail(d.modell);
+  else if (d.pilot) pilotFormular(d.pilot);
+  else if (d.zeitraum) { S.zeitraum = d.zeitraum; render(); }
+  else if (d.akt) ({
+    neuerflug: () => flugFormular(), neuesmodell: () => modellFormular(), neuerpilot: () => pilotFormular(),
+    gps: gpsOrt, ortsuche: ortSuche, ortname: ortUmbenennen, windneu: () => windLaden(true), csv: csvExport, sichern: sicherungExportieren,
+    timerstart: timerStarten, timerstop: timerStoppen, timerweg: timerVerwerfen,
+    mehrzeigen: () => { S.anzahl += SEITE; $('#tabelle').innerHTML = tabelleHtml(); }
+  })[d.akt]?.();
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'uPilot') { S.uPilot = e.target.value; render(); }
+  else if (e.target.id === 'aktiverPilot') {
+    S.anzahl = SEITE;
+    if (e.target.value === 'neu') { render(); pilotFormular(null, neu => configSpeichern({ aktiverPilot: neu })); }
+    else configSpeichern({ aktiverPilot: e.target.value }).then(render);
+  }
+  else if (e.target.id === 'aktivesModell') configSpeichern({ aktivesModell: e.target.value }).then(render);
+  else if (e.target.id === 'jahr') { S.jahr = e.target.value; S.anzahl = SEITE; render(); }
+  else if (e.target.id === 'windModell') { S.windModell = e.target.value; render(); }
+  else if (e.target.id === 'einlesen' && e.target.files[0]) { sicherungEinlesen(e.target.files[0]); e.target.value = ''; }
+});
+
+document.addEventListener('input', e => {
+  if (e.target.id !== 'suche') return;
+  S.suche = e.target.value; S.anzahl = SEITE;
+  $('#tabelle').innerHTML = tabelleHtml();   // nur die Tabelle, damit das Suchfeld den Fokus behält
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.matches?.('tr[data-flug]')) flugFormular(e.target.dataset.flug);
+});
+
+function regelmaessig() {
+  if (document.visibilityState !== 'visible') return;
+  windLaden();
+  // Anzeige erneuern (veraltete Winddaten, Tageswechsel), aber keine offene Auswahlliste stören.
+  if (!$('.blatt') && document.activeElement?.tagName !== 'SELECT') render();
+}
+
+(async function start() {
+  try {
+    db = await dbOeffnen();
+    await datenLaden();
+  } catch (e) {
+    $('#inhalt').innerHTML = '<div class="fehler">Der Datenspeicher kann nicht geöffnet werden. Bitte nicht im privaten Modus verwenden.</div>';
+    return;
+  }
+  navigator.storage?.persist?.();
+  render();
+  windLaden(true);
+  document.addEventListener('visibilitychange', regelmaessig);
+  setInterval(regelmaessig, 5 * 60 * 1000);
+  setInterval(timerAnzeigen, 500);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

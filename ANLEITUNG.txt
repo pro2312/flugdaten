@@ -1,0 +1,110 @@
+FlugDatenErfassung 1.3 - Anleitung
+==================================
+
+A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
+------------------------------------------------------------------
+1. Auf https://github.com ein Konto anlegen bzw. anmelden.
+2. Oben rechts "+" > "New repository".
+   Name: flugdaten     Sichtbarkeit: Public     > "Create repository"
+3. Auf der neuen Seite den Link "uploading an existing file" anklicken.
+4. Die ZIP-Datei vorher entpacken. Dann ALLE Dateien aus dem Ordner
+   (nicht den Ordner selbst) in das Browserfenster ziehen:
+     index.html, app.js, style.css, sw.js, manifest.webmanifest,
+     icon-180.png, icon-512.png, ANLEITUNG.txt
+   Unten "Commit changes" klicken.
+5. Im Repository "Settings" > links "Pages".
+   Source: "Deploy from a branch"
+   Branch: "main", Ordner "/ (root)" > "Save"
+6. Einige Minuten warten. Die Adresse steht dann auf derselben Seite:
+     https://DEIN-BENUTZERNAME.github.io/flugdaten/
+
+B) EINMALIG: Auf dem iPhone installieren
+----------------------------------------
+1. Die Adresse in SAFARI öffnen.
+2. "Teilen" antippen (ggf. zuerst über "...").
+3. "Zum Home-Bildschirm" wählen. Falls angezeigt:
+   "Als Web-App öffnen" eingeschaltet lassen. Dann "Hinzufügen".
+4. Ab jetzt die App immer über das Symbol "FlugDaten" starten.
+   Daten erst hier eintragen: Safari und die App haben getrennte Speicher.
+
+C) ERSTE SCHRITTE
+-----------------
+1. Seite "Flüge": "Standort bestimmen" antippen und den Zugriff erlauben.
+2. Reiter "Modelle": "+ Modell" - Name, Kategorie, Foto, Größe, Gewicht,
+   Max. Wind in km/h.
+3. Reiter "Flüge": "+ Flug" - Pilot, Flugzeug, Tag, Von, Bis, Sichern.
+   Neue Piloten kannst Du direkt dabei anlegen.
+   Uhrzeit als Zahl eingeben: 16 = 16:00, 930 = 09:30, 1630 = 16:30.
+   Oben unter "Wer fliegt?" wählst Du einen Piloten oder alle.
+   Darunter steht die Tabelle: Jahr wählen, suchen, Zeile antippen zum
+   Ändern. Es werden 100 Zeilen gezeigt, weitere per Knopfdruck.
+TIMER (START / STOP)
+   Oben auf der Seite "Flüge" Pilot und Flugzeug wählen, dann START.
+   Bei der Landung STOP: Der Flug wird sofort mit Tag, Von, Bis, Pilot und
+   Flugzeug eingetragen. Die Winddaten werden ergänzt, wenn Internet da ist.
+   Gespeichert wird auf die Minute genau (Uhrzeit bei START und STOP).
+   Der Timer läuft auch weiter, wenn das iPhone gesperrt oder die App
+   geschlossen wird. Es läuft immer nur ein Timer.
+   Versehentlich gestartet: "Zeitmessung verwerfen".
+4. Reiter "Übersicht": Zeitraum und Pilot wählen; Export als Tabelle (CSV).
+
+STANDORT (GPS)
+--------------
+"Standort bestimmen" merkt sich Deine aktuelle Position und zeigt den
+Ortsnamen. Die App bestimmt den Standort nur, wenn Du darauf tippst:
+Nach einem Ortswechsel also erneut antippen, und zwar vor dem START.
+- Der Standort gilt für Wind und Flugzeiten und wird bei jedem neuen Flug
+  mitgespeichert (Tabelle, Suche, Übersicht "Je Standort", CSV).
+- Reiter "Wind": Koordinaten, Genauigkeit, "Auf der Karte zeigen" und
+  "Namen ändern" (z. B. Name Deines Flugplatzes). Der eigene Name bleibt,
+  wenn Du im Umkreis von 500 m erneut bestimmst.
+- Ohne Internet werden nur die Koordinaten gemerkt. Für den Ortsnamen
+  später am selben Platz erneut antippen.
+- Zugriff verweigert: Einstellungen > Datenschutz & Sicherheit >
+  Ortungsdienste > Safari-Websites bzw. FlugDaten > "Beim Verwenden".
+- Datenschutz: Die Koordinaten gehen für den Ortsnamen an BigDataCloud
+  und für den Wind an Open-Meteo.
+
+D) BEDEUTUNG DER WINDHINWEISE
+-----------------------------
+rot    : Der normale Wind liegt über dem Max. Wind des Modells.
+grün   : Der normale Wind liegt nicht darüber.
+grau   : Kein Limit eingetragen oder keine aktuellen Daten.
+
+Böen werden nur angezeigt. Sie werden NICHT mit dem Limit verglichen
+und lösen keinen Hinweis aus.
+
+"Genau gleich dem Limit" gilt noch nicht als Überschreitung.
+Daten, die älter als eine Stunde sind, werden nicht mehr bewertet.
+Die Werte stammen aus einem Vorhersagemodell (10 m Höhe) und sind keine
+Messung am Platz. Ob geflogen wird, entscheidet der Pilot vor Ort.
+Winddaten zu früheren Flügen gibt es nur einige Monate rückwirkend.
+
+FLUGZEITEN IM JAHR
+------------------
+01.01. - 31.03.  Start frühestens 2 Std. nach Sonnenaufgang,
+                 Landung spätestens 2 Std. vor Sonnenuntergang
+01.04. - 15.07.  Flugverbot (Brut- und Setzzeit)
+16.07. - 30.09.  Keine weiteren Einschränkungen (aktuelle Flugordnung)
+01.10. - 31.12.  wie 01.01. - 31.03.
+
+Die Uhrzeiten werden für den gemerkten Standort berechnet (auch ohne Internet, Abweichung wenige Minuten möglich).
+Bei einem Verstoß erscheint ein Hinweis; Speichern ist nach Rückfrage
+möglich. In der Tabelle ist der Flug mit dem Verbotszeichen markiert.
+
+E) DATENSICHERUNG (wichtig!)
+----------------------------
+Reiter "Mehr" > "Sicherung exportieren" > z. B. "In Dateien sichern".
+Wenn Du die App vom Home-Bildschirm entfernst oder die Website-Daten
+löschst, sind die Daten weg. Mit "Sicherung einlesen" holst Du sie zurück
+(dabei werden die vorhandenen Daten ersetzt).
+
+F) PROGRAMM AKTUALISIEREN
+-------------------------
+Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
+ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
+"Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.3.
+Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
+
+Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.
