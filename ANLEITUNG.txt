@@ -1,4 +1,4 @@
-FlugDatenErfassung 1.4 - Anleitung
+FlugDatenErfassung 1.5 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -67,6 +67,20 @@ Nach einem Ortswechsel also erneut antippen, und zwar vor dem START.
 - Datenschutz: Die Koordinaten gehen für den Ortsnamen an BigDataCloud
   und für den Wind an Open-Meteo.
 
+WETTER UND THERMIK (Reiter "Wind")
+Zeigt für den Tag Temperatur, Wolken, Regenwahrscheinlichkeit und eine
+Thermikschätzung (keine / mäßig / gut / stark) mit geschätzter
+Wolkenbasis und der besten Zeit. Das ist eine grobe Schätzung aus
+Vorhersagewerten, keine Messung. ⚡ = Gewitterneigung.
+
+SICHERUNGS-ERINNERUNG
+Auf der Seite "Flüge" erscheint ein gelber Hinweis, wenn die letzte
+Sicherung 30 Tage oder älter ist (oder noch nie gemacht wurde).
+
+DRUCKEN / PDF
+Reiter "Übersicht": Zeitraum und Pilot wählen, "Flugliste drucken / als
+PDF". Auf dem iPhone/Mac im Druckdialog "Als PDF sichern" wählen.
+
 D) BEDEUTUNG DER WINDHINWEISE
 -----------------------------
 rot    : Der normale Wind liegt über dem Max. Wind des Modells.
@@ -84,11 +98,12 @@ Winddaten zu früheren Flügen gibt es nur einige Monate rückwirkend.
 
 FLUGZEITEN IM JAHR
 ------------------
-01.01. - 31.03.  Start frühestens 2 Std. nach Sonnenaufgang,
-                 Landung spätestens 2 Std. vor Sonnenuntergang
+01.01. - 31.03.  Start frühestens 2 Std. nach Sonnenaufgang*,
+                 Landung spätestens 2 Std. vor Sonnenuntergang*
 01.04. - 15.07.  Flugverbot (Brut- und Setzzeit)
 16.07. - 30.09.  Keine weiteren Einschränkungen (aktuelle Flugordnung)
 01.10. - 31.12.  wie 01.01. - 31.03.
+* Sonderregel wegen Naturschutz des Landes Niedersachsen
 
 Die Uhrzeiten werden für den gemerkten Standort berechnet (auch ohne Internet, Abweichung wenige Minuten möglich).
 Bei einem Verstoß erscheint ein Hinweis; Speichern ist nach Rückfrage
@@ -107,7 +122,7 @@ iPHONE UND MACBOOK
 Auf dem MacBook https://pro2312.github.io/flugdaten/ in Safari öffnen,
 am besten über "Ablage" > "Zum Dock hinzufügen" als eigene App, und
 immer dieselbe Variante benutzen (jede hat ihren eigenen Speicher).
-Beide Geräte brauchen Version 1.4 oder neuer.
+Beide Geräte brauchen Version 1.4 oder neuer (Abgleich).
 
 Abgleich in beide Richtungen:
 1. iPhone: "Sicherung exportieren" nach iCloud Drive.
@@ -140,7 +155,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.4.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.5.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.

@@ -115,6 +115,18 @@ label.knopf.gefahr { color: var(--rot); }
   font-size: 24px; font-weight: 800; letter-spacing: .08em; touch-action: manipulation; }
 .timerknopf.start { background: #17803d; }
 .timerknopf.stop { background: #c5261c; }
+.leer-klein { margin: 8px 0 0; font-size: 12px; }
+td small { display: block; color: var(--leise); font-size: 11px; font-weight: 400; }
+td.gruen { color: var(--gruen); font-weight: 700; background: none; }
+@media print {
+  header, main, nav, #blaetter, #meldung { display: none !important; }
+  #druck { display: block !important; color: #000; background: #fff; }
+  html, body { background: #fff; }
+  #druck h1 { font-size: 18px; margin: 0 0 4px; }
+  #druck table { font-size: 11px; }
+  #druck th, #druck td { text-align: left; border-bottom: 1px solid #999; padding: 3px 4px; }
+  #druck tr { break-inside: avoid; }
+}
 .verwerfen { display: block; margin: 0 auto; border: 0; background: none; color: var(--leise); padding: 8px; font-size: 14px; text-decoration: underline; }
 .bilanz { border-top: 1px solid var(--linie); margin-top: 10px; padding-top: 8px; }
 .pilotname { margin: 0 0 4px; font-size: 24px; font-weight: 700; overflow-wrap: anywhere; }

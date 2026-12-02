@@ -203,7 +203,12 @@ function stunden(json) {
     zeit: t * 1000,
     mittel: h.wind_speed_10m?.[i] ?? null,
     boe: h.wind_gusts_10m?.[i] ?? null,
-    richtung: h.wind_direction_10m?.[i] ?? null
+    richtung: h.wind_direction_10m?.[i] ?? null,
+    temp: h.temperature_2m?.[i] ?? null,
+    taupunkt: h.dew_point_2m?.[i] ?? null,
+    wolken: h.cloud_cover?.[i] ?? null,
+    regenW: h.precipitation_probability?.[i] ?? null,
+    cape: h.cape?.[i] ?? null
   }));
 }
 
@@ -228,6 +233,7 @@ async function windLaden(erzwingen) {
     const tag = heuteText();
     const json = await holeJson(windUrl(ort, {
       current: 'wind_speed_10m,wind_gusts_10m,wind_direction_10m',
+      hourly: 'wind_speed_10m,wind_gusts_10m,wind_direction_10m,temperature_2m,dew_point_2m,cloud_cover,precipitation_probability,cape',
       daily: 'sunrise,sunset', forecast_days: 1
     }));
     if (lauf !== windLauf) return;
@@ -299,7 +305,7 @@ const ZEITRAEUME = [
   { bis: '12-31', art: 'fenster', zeit: '01.10. – 31.12.' }
 ];
 const REGELTEXT = {
-  fenster: `Start frühestens ${RAND_STUNDEN} Stunden nach Sonnenaufgang, Landung spätestens ${RAND_STUNDEN} Stunden vor Sonnenuntergang`,
+  fenster: `Start frühestens ${RAND_STUNDEN} Stunden nach Sonnenaufgang*, Landung spätestens ${RAND_STUNDEN} Stunden vor Sonnenuntergang* (*Sonderregel Naturschutz Land Niedersachsen)`,
   verbot: 'Flugverbot durch Brut- und Setzzeit',
   frei: 'Keine weiteren Einschränkungen (Flugbetrieb und Flugzeiten im Rahmen der aktuellen Flugordnung)'
 };
@@ -367,8 +373,25 @@ function regelHeute() {
 }
 
 /* ---------- Ansichten ---------- */
+/** Grobe Thermikschätzung aus Vorhersagewerten (keine Messung): Bodenerwärmung, Sonne, Labilität, Wolkenbasis. */
+function thermik(s) {
+  if (s.temp == null || s.wolken == null) return null;
+  const spread = s.taupunkt == null ? null : s.temp - s.taupunkt;
+  const basis = spread != null && spread > 0 ? Math.round(spread * 125 / 50) * 50 : null;
+  if (s.regenW >= 60) return { stufe: 0, text: 'Regen', basis };
+  const punkte = (s.temp >= 10) + (s.temp >= 18) + (s.wolken <= 40) + (s.wolken <= 70) + (s.cape >= 100) + (s.cape >= 400) + (spread != null && spread >= 5);
+  const stufe = punkte <= 2 ? 0 : punkte <= 4 ? 1 : punkte <= 6 ? 2 : 3;
+  return { stufe, text: ['keine', 'mäßig', 'gut', 'stark'][stufe], basis, gewitter: s.cape >= 1000 };
+}
 const TITEL = { fluege: 'Flüge', modelle: 'Modelle', wind: 'Wind heute', uebersicht: 'Übersicht', mehr: 'Mehr' };
 
+function sicherungsHinweis() {
+  if (!S.fluege.length) return '';
+  const letzte = S.config.letzteSicherung;
+  const tage = letzte ? Math.floor((new Date(heuteText() + 'T12:00:00') - new Date(letzte + 'T12:00:00')) / 86400000) : null;
+  if (tage !== null && tage < 30) return '';
+  return `<button type="button" class="hinweis gelb" data-tab="mehr"><strong>💾 Datensicherung fällig</strong>${tage === null ? 'Noch nie gesichert.' : `Die letzte Sicherung ist ${tage} Tage alt.`} Antippen zum Sichern.</button>`;
+}
 function windBanner() {
   const betroffen = S.modelle.map(m => modellWind(m).status).filter(warnt);
   if (!betroffen.length) return '';
@@ -579,6 +602,24 @@ function ansichtModelle() {
   }).join('');
 }
 
+function wetterKarte(w) {
+  if (!w) return '';
+  const tag = w.stunden.filter(s => w.auf && s.zeit + 3600000 > w.auf && s.zeit < w.unter);
+  const zeilen = tag.map(s => ({ s, t: thermik(s) }));
+  if (!zeilen.some(z => z.t)) return '';
+  const beste = Math.max(...zeilen.map(z => z.t?.stufe ?? 0));
+  const fenster = beste >= 1 ? zeilen.filter(z => z.t?.stufe === beste) : [];
+  const zusammenfassung = beste >= 1
+    ? `Beste Thermik (${['', 'mäßig', 'gut', 'stark'][beste]}): ${uhrText(new Date(fenster[0].s.zeit))}–${uhrText(new Date(fenster.at(-1).s.zeit + 3600000))} Uhr`
+    : 'Heute kaum Thermik zu erwarten.';
+  const jetzt = z => Date.now() >= z.s.zeit && Date.now() < z.s.zeit + 3600000;
+  return `<h2>Wetter und Thermik</h2><div class="karte"><strong>${zusammenfassung}</strong>
+    <table><tr><th>Uhrzeit</th><th>Temp.</th><th>Wolken</th><th>Regen</th><th>Thermik</th></tr>${zeilen.map(z => `<tr class="${jetzt(z) ? 'jetzt' : ''}">
+      <td>${uhrText(new Date(z.s.zeit))}</td><td>${z.s.temp == null ? '–' : Math.round(z.s.temp) + ' °C'}</td><td>${z.s.wolken == null ? '–' : Math.round(z.s.wolken) + ' %'}</td>
+      <td>${z.s.regenW == null ? '–' : Math.round(z.s.regenW) + ' %'}</td>
+      <td class="${z.t?.stufe >= 2 ? 'gruen' : ''}">${z.t ? esc(z.t.text) + (z.t.gewitter ? ' ⚡' : '') : '–'}${z.t?.basis && z.t.stufe >= 1 ? `<small>Basis ca. ${z.t.basis} m</small>` : ''}</td></tr>`).join('')}</table>
+    <p class="leer-klein leise">Grobe Schätzung aus Vorhersagewerten (Temperatur, Taupunkt, Wolken, Labilität). ⚡ = Gewitterneigung. Basis = geschätzte Wolkenuntergrenze über Grund. Keine Messung vor Ort.</p></div>`;
+}
 function ansichtWind() {
   const ort = S.config.ort;
   const gpsInfo = ort?.zeit ? `<div class="leise">GPS ${ort.lat.toFixed(5)}, ${ort.lon.toFixed(5)} · Genauigkeit ±${esc(ort.genauigkeit)} m<br>Bestimmt am ${esc(datumText(tagText(new Date(ort.zeit))))} um ${uhrText(new Date(ort.zeit))} Uhr</div>` : '';
@@ -599,6 +640,7 @@ function ansichtWind() {
       <div><small class="leise">aus</small><b>${richtungText(j.richtung)}${j.richtung != null ? ` <span class="pfeil" style="transform:rotate(${(Number(j.richtung) + 180) % 360}deg)">↑</span>` : ''}</b></div></div>
       <p class="leise" style="margin:6px 0 0;text-align:center">Stand ${uhrText(new Date(w.geladen))} Uhr · Messhöhe 10 m · Vorhersagemodell, keine Messung vor Ort</p></div>`;
   }
+  html += wetterKarte(w);
   html += `<button type="button" class="knopf breit" data-akt="windneu" ${S.windLaedt ? 'disabled' : ''}>${S.windLaedt ? 'Lädt …' : 'Wind aktualisieren'}</button>`;
   if (w && S.modelle.length) {
     const rang = { rot: 0, gruen: 1, grau: 2 };
@@ -671,7 +713,7 @@ function ansichtUebersicht() {
   html += gruppenHtml(lang ? 'Je Monat' : 'Je Tag',
     gruppen(liste, f => f.datum.slice(0, lang ? 7 : 10)).sort((a, b) => b.k.localeCompare(a.k)),
     k => lang ? new Date(k + '-15T12:00:00').toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }) : datumText(k));
-  return html + '<button type="button" class="knopf breit" data-akt="csv">Diese Flüge als Tabelle (CSV) exportieren</button>';
+  return html + '<button type="button" class="knopf breit" data-akt="csv">Diese Flüge als Tabelle (CSV) exportieren</button><button type="button" class="knopf zweit breit" data-akt="drucken">Flugliste drucken / als PDF</button>';
 }
 
 function ansichtMehr() {
@@ -689,7 +731,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.4<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.5<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -701,7 +743,7 @@ function render() {
   const ansicht = { fluege: ansichtFluege, modelle: ansichtModelle, wind: ansichtWind, uebersicht: ansichtUebersicht, mehr: ansichtMehr }[S.tab];
   const sucheAktiv = document.activeElement?.id === 'suche' ? document.activeElement.selectionStart : null;
   const regel = S.tab === 'fluege' || (S.tab === 'modelle' && zeitraumVon(heuteText()).art === 'verbot') ? regelHeute() : '';
-  $('#inhalt').innerHTML = regel + (S.tab === 'fluege' || S.tab === 'modelle' ? windBanner() : '') + ansicht();
+  $('#inhalt').innerHTML = regel + (S.tab === 'fluege' ? sicherungsHinweis() : '') + (S.tab === 'fluege' || S.tab === 'modelle' ? windBanner() : '') + ansicht();
   document.documentElement.style.setProperty('--kopf', $('header').offsetHeight + 'px');
   if (sucheAktiv !== null && $('#suche')) { $('#suche').focus(); $('#suche').setSelectionRange(sucheAktiv, sucheAktiv); }
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('aktiv', b.dataset.tab === S.tab));
@@ -1046,6 +1088,15 @@ async function dateiAusgeben(name, typ, inhalt) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   return true;
 }
+/** Druckansicht der gefilterten Flüge. In Safari: Teilen > Drucken bzw. "Als PDF sichern". */
+function drucken() {
+  const zeilen = gefiltert().sort((a, b) => a.datum.localeCompare(b.datum) || a.von.localeCompare(b.von));
+  const pilot = pilotVon(S.uPilot)?.name ?? 'Alle Piloten';
+  $('#druck').innerHTML = `<h1>Flugliste</h1><p>${esc(pilot)} · ${esc({ heute: 'Heute', woche: 'Letzte 7 Tage', monat: 'Dieser Monat', jahr: 'Dieses Jahr', alle: 'Gesamt' }[S.zeitraum])} · ${zeilen.length} Flüge · ${dauerText(summe(zeilen))}</p>
+    <table><tr><th>Tag</th><th>Pilot</th><th>Flugzeug</th><th>Von–Bis</th><th>Dauer</th><th>Wind/Böen</th><th>Standort</th></tr>${zeilen.map(f => `<tr><td>${esc(datumText(f.datum))}</td><td>${esc(pilotVon(f.pilotId)?.name ?? '')}</td>
+    <td>${esc(modellVon(f.modellId)?.name ?? '')}</td><td>${esc(f.von)}–${esc(f.bis)}</td><td>${dauerText(flugMinuten(f))}</td><td>${f.wind ? `${kmh(f.wind.mittel)}/${kmh(f.wind.boe)} km/h` : ''}</td><td>${esc(f.ort?.name ?? '')}</td></tr>`).join('')}</table>`;
+  window.print();
+}
 function csvExport() {
   const zelle = v => {
     let t = String(v ?? '');
@@ -1278,7 +1329,7 @@ document.addEventListener('click', e => {
   else if (d.akt) ({
     neuerflug: () => flugFormular(), neuesmodell: () => modellFormular(), neuerpilot: () => pilotFormular(),
     gps: gpsOrt, ortsuche: ortSuche, ortname: ortUmbenennen, windneu: () => windLaden(true), csv: csvExport, sichern: sicherungExportieren,
-    timerstart: timerStarten, timerstop: timerStoppen, timerweg: timerVerwerfen,
+    drucken: drucken, timerstart: timerStarten, timerstop: timerStoppen, timerweg: timerVerwerfen,
     mehrzeigen: () => { S.anzahl += SEITE; $('#tabelle').innerHTML = tabelleHtml(); }
   })[d.akt]?.();
 });
