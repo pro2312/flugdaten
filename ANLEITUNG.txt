@@ -1,4 +1,4 @@
-FlugDatenErfassung 1.6 - Anleitung
+FlugDatenErfassung 1.7 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -95,6 +95,16 @@ DRUCKEN / PDF
 Reiter "Übersicht": Zeitraum und Pilot wählen, "Flugliste drucken / als
 PDF". Auf dem iPhone/Mac im Druckdialog "Als PDF sichern" wählen.
 
+FLUGPLATZ FESTLEGEN (einmal je Gerät)
+Am Platz auf der Seite "Flüge" "Standort bestimmen" antippen, dann
+Reiter "Wind" > Abschnitt "Flugplatz" > "Hier ist unser Flugplatz".
+Das geht auch von zu Hause: "Ort suchen" > "Sülfeld", dann festlegen.
+Der Umkreis ist zunächst 1500 m ("Umkreis ändern"). Nur innerhalb
+gelten Flugverbot und Sonnenzeiten. Außerhalb zeigt die App einen
+grauen Hinweis und prüft nichts. Ohne festgelegten Flugplatz oder ohne
+Standort gelten die Regeln vorsichtshalber wie bisher.
+Vor jedem Flug an einem neuen Ort "Standort bestimmen" antippen.
+
 D) BEDEUTUNG DER WINDHINWEISE
 -----------------------------
 rot    : Der normale Wind liegt über dem Max. Wind des Modells.
@@ -112,6 +122,9 @@ Winddaten zu früheren Flügen gibt es nur einige Monate rückwirkend.
 
 FLUGZEITEN IM JAHR
 ------------------
+Diese Regeln gelten nur am Flugplatz (Sülfeld am Kanal), siehe unten
+"FLUGPLATZ FESTLEGEN". Woanders gibt es keine Einschränkung.
+
 01.01. - 31.03.  Start frühestens 2 Std. nach Sonnenaufgang*,
                  Landung spätestens 2 Std. vor Sonnenuntergang*
 01.04. - 15.07.  Flugverbot (Brut- und Setzzeit)
@@ -169,7 +182,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.6.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.7.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.

@@ -343,7 +343,17 @@ function flugfenster(datum, flugOrt) {
 }
 
 /** Prüft Tag und Zeiten eines Fluges. verstoss ist leer, wenn nichts dagegen spricht. */
+/** Gilt die Flugordnung hier? Nur am eingetragenen Flugplatz. Ohne Flugplatz oder Standort gilt sie vorsichtshalber immer. */
+function ausserhalbPlatz(flugOrt) {
+  const p = S.config.platz, ort = flugOrt?.lat != null ? flugOrt : S.config.ort;
+  if (!p || ort?.lat == null) return null;
+  const abstand = entfernungMeter(p, ort);
+  return abstand > p.radius ? abstand : null;
+}
+const abstandText = m => m >= 1000 ? `${(m / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} km` : `${Math.round(m)} m`;
 function pruefeRegel(datum, von, bis, ort) {
+  const weit = ausserhalbPlatz(ort);
+  if (weit != null) return { status: 'grau', verstoss: '', ausserhalb: true, titel: `Nicht am Flugplatz ${S.config.platz.name}`, text: `Die Flugzeitregeln und das Flugverbot gelten nur dort. Hier ${abstandText(weit)} entfernt: keine Einschränkung.` };
   const z = zeitraumVon(datum);
   if (z.art === 'verbot') return { status: 'rot', verstoss: 'Flugverbot', titel: '⛔ FLUGVERBOT – Brut- und Setzzeit', text: `Vom ${z.zeit} darf nicht geflogen werden.` };
   if (z.art === 'frei') return { status: 'gruen', verstoss: '', titel: 'Keine weiteren Einschränkungen', text: 'Flugbetrieb und Flugzeiten im Rahmen der aktuellen Flugordnung.' };
@@ -364,7 +374,7 @@ const regelHtml = (r, vorsatz = '') => `<div class="hinweis ${r.status}"><strong
 /** Hinweis für den heutigen Tag. */
 function regelHeute() {
   const heute = heuteText(), r = pruefeRegel(heute), f = flugfenster(heute);
-  if (zeitraumVon(heute).art !== 'fenster' || !f) return regelHtml(r, r.status === 'rot' ? '' : 'Heute: ');
+  if (r.ausserhalb || zeitraumVon(heute).art !== 'fenster' || !f) return regelHtml(r, r.status === 'rot' ? '' : 'Heute: ');
   const jetzt = uhrText(new Date());
   const lage = jetzt < f.von ? ['gelb', `Jetzt noch kein Start – erst ab ${f.von} Uhr`]
     : jetzt > f.bis ? ['rot', `⛔ Flugzeit für heute beendet (seit ${f.bis} Uhr)`]
@@ -462,6 +472,7 @@ function timerHinweis(t) {
   const start = new Date(t.start), jetzt = new Date();
   const r = pruefeRegel(tagText(start), uhrText(start), uhrText(jetzt), t.ort);
   if (r.verstoss) return regelHtml(r);
+  if (r.ausserhalb) return '';
   const f = zeitraumVon(heuteText()).art === 'fenster' && flugfenster(heuteText(), t.ort);
   return f ? `<div class="hinweis gruen"><strong>Landung bis ${f.bis} Uhr</strong></div>` : '';
 }
@@ -677,6 +688,40 @@ function wetterKarte(w) {
       <td class="${z.t?.stufe >= 2 ? 'gruen' : ''}">${z.t ? esc(z.t.text) + (z.t.gewitter ? ' ⚡' : '') : '–'}${z.t?.basis && z.t.stufe >= 1 ? `<small>Basis ca. ${z.t.basis} m</small>` : ''}</td></tr>`).join('')}</table>
     <p class="leer-klein leise">Grobe Schätzung aus Vorhersagewerten (Temperatur, Taupunkt, Wolken, Labilität). ⚡ = Gewitterneigung. Basis = geschätzte Wolkenuntergrenze über Grund. Keine Messung vor Ort.</p></div>`;
 }
+function platzKarte(ort) {
+  const p = S.config.platz;
+  const weit = ausserhalbPlatz();
+  const lage = !p ? 'Noch kein Flugplatz festgelegt: Die Flugzeitregeln gelten überall.'
+    : ort?.lat == null ? 'Ohne Standort gelten die Flugzeitregeln vorsichtshalber.'
+    : weit == null ? `✅ Du bist am Flugplatz (${abstandText(entfernungMeter(p, ort))} vom Mittelpunkt). Die Flugzeitregeln gelten.`
+    : `Du bist ${abstandText(weit)} vom Flugplatz entfernt: keine Flugzeitregeln.`;
+  return `<h2>Flugplatz</h2><div class="karte">${p ? `<strong>${esc(p.name)}</strong><div class="leise">Umkreis ${p.radius} m</div>` : ''}<p style="margin:6px 0 10px">${esc(lage)}</p>
+    <div class="knopfreihe">${ort ? `<button type="button" class="knopf zweit" data-akt="platzsetzen">${p ? 'Hierher verlegen' : 'Hier ist unser Flugplatz'}</button>` : ''}
+    ${p ? '<button type="button" class="knopf zweit" data-akt="platzradius">Umkreis ändern</button><button type="button" class="knopf gefahr" data-akt="platzweg">Entfernen</button>' : ''}</div>
+    <p class="leise" style="margin:8px 0 0">Die Flugzeitregeln (Flugverbot und Sonnenzeiten) gelten nur innerhalb des Umkreises. Der Flugplatz wird auf jedem Gerät einzeln festgelegt.</p></div>`;
+}
+async function platzSetzen() {
+  const ort = S.config.ort;
+  if (ort?.lat == null) return;
+  if (!await frage(`„${ort.name}“ als Flugplatz festlegen?\n\nNur dort gelten die Flugzeitregeln.`, 'Festlegen')) return;
+  await configSpeichern({ platz: { name: ort.name, lat: ort.lat, lon: ort.lon, radius: S.config.platz?.radius ?? 1500 } });
+  render();
+}
+function platzRadius() {
+  const b = blatt('Umkreis des Flugplatzes', `<label>Umkreis in Metern<input name="radius" inputmode="numeric" value="${S.config.platz.radius}"></label>
+    <p class="leise">Innerhalb dieses Abstands zum gemerkten Mittelpunkt gelten die Flugzeitregeln. Für ein Dorf eher 1500–3000 m, für einen genau eingemessenen Platz 300–800 m.</p>`, async () => {
+    const r = zahlLesen(b.q('[name=radius]').value);
+    if (r == null || Number.isNaN(r) || r < 50 || r > 50000) return formFehler(b, 'Bitte einen Wert zwischen 50 und 50000 Metern eingeben.');
+    await configSpeichern({ platz: { ...S.config.platz, radius: Math.round(r) } });
+  });
+}
+async function platzEntfernen() {
+  if (!await frage('Flugplatz entfernen? Danach gelten die Flugzeitregeln wieder überall.', 'Entfernen')) return;
+  const { platz, ...rest } = S.config;
+  await transaktion(['config'], t => t.objectStore('config').put(rest));
+  S.config = rest;
+  render();
+}
 function ansichtWind() {
   const ort = S.config.ort;
   const gpsInfo = ort?.zeit ? `<div class="leise">GPS ${ort.lat.toFixed(5)}, ${ort.lon.toFixed(5)} · Genauigkeit ±${esc(ort.genauigkeit)} m<br>Bestimmt am ${esc(datumText(tagText(new Date(ort.zeit))))} um ${uhrText(new Date(ort.zeit))} Uhr</div>` : '';
@@ -684,7 +729,7 @@ function ansichtWind() {
     ${ort ? `<div><a href="https://www.openstreetmap.org/?mlat=${Number(ort.lat)}&amp;mlon=${Number(ort.lon)}#map=15/${Number(ort.lat)}/${Number(ort.lon)}" target="_blank" rel="noopener">Auf der Karte zeigen</a></div>` : ''}
     <div class="knopfreihe" style="margin-top:10px"><button type="button" class="knopf zweit" data-akt="gps">Standort bestimmen</button>
     <button type="button" class="knopf zweit" data-akt="ortsuche">Ort suchen</button>
-    ${ort ? '<button type="button" class="knopf zweit" data-akt="ortname">Namen ändern</button>' : ''}</div></div>`;
+    ${ort ? '<button type="button" class="knopf zweit" data-akt="ortname">Namen ändern</button>' : ''}</div></div>${platzKarte(ort)}`;
   if (!ort) return `${regelHeute()}<p class="leer">Bestimme Deinen Standort, damit die Winddaten geladen werden.</p>${ortKarte}`;
   const w = windHeute();
   let html = regelHeute() + (S.windFehler ? `<div class="fehler">${esc(S.windFehler)}</div>` : '');
@@ -788,7 +833,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.6<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.7<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -1255,6 +1300,8 @@ function sicherungPruefen(d) {
   const config = { id: 'config', letzterPilot: text(c.letzterPilot), letztesModell: text(c.letztesModell), aktiverPilot: text(c.aktiverPilot), aktivesModell: text(c.aktivesModell), letzteSicherung: text(c.letzteSicherung).match(/^\d{4}-\d{2}-\d{2}$/)?.[0] ?? '' };
   if (o && zahlOk(o.lat) && zahlOk(o.lon)) config.ort = { name: text(o.name), lat: o.lat, lon: o.lon,
     ...(zahlOk(o.zeit) && zahlOk(o.genauigkeit) ? { zeit: o.zeit, genauigkeit: o.genauigkeit } : {}), ...(o.eigenerName === true ? { eigenerName: true } : {}) };
+  const pl = c.platz;
+  if (pl && zahlOk(pl.lat) && zahlOk(pl.lon) && zahlOk(pl.radius) && pl.radius > 0) config.platz = { name: text(pl.name), lat: pl.lat, lon: pl.lon, radius: pl.radius };
   config.geloescht = Object.fromEntries(Object.entries(c.geloescht || {}).filter(([, v]) => zahl(v) !== null));
   config.alias = Object.fromEntries(Object.entries(c.alias || {}).filter(([, v]) => text(v)));
   return { pilots, modelle, fluege, config };
@@ -1360,6 +1407,7 @@ function zusammenfuehren(lokal, fremd, jetzt = Date.now()) {
   for (const k of ['letzterPilot', 'aktiverPilot', 'letztesModell', 'aktivesModell']) if (config[k]) config[k] = neu(config[k]);
   if (timer) config.timer = timer;
   if (!config.ort && fremd.config.ort) config.ort = fremd.config.ort;
+  if (!config.platz && fremd.config.platz) config.platz = fremd.config.platz;
 
   const bericht = { konflikte: konflikte.size };
   for (const n of LISTEN) {
@@ -1439,7 +1487,7 @@ document.addEventListener('click', e => {
   else if (d.akt) ({
     neuerflug: () => flugFormular(), neuesmodell: () => modellFormular(), neuerpilot: () => pilotFormular(),
     gps: gpsOrt, ortsuche: ortSuche, ortname: ortUmbenennen, windneu: () => windLaden(true), csv: csvExport, sichern: sicherungExportieren,
-    drucken: drucken, timerstart: timerStarten, timerstop: timerStoppen, timerweg: timerVerwerfen,
+    platzsetzen: platzSetzen, platzradius: platzRadius, platzweg: platzEntfernen, drucken: drucken, timerstart: timerStarten, timerstop: timerStoppen, timerweg: timerVerwerfen,
     mehrzeigen: () => { S.anzahl += SEITE; $('#tabelle').innerHTML = tabelleHtml(); }
   })[d.akt]?.();
 });
