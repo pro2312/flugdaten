@@ -591,6 +591,63 @@ function ansichtFluege() {
     <div id="tabelle">${tabelleHtml()}</div>`;
 }
 
+/* ---------- Wartung und Akkus ---------- */
+function wartungStand(m, fluege) {
+  const log = [...(m.wartung || [])].sort((a, b) => b.datum.localeCompare(a.datum));
+  const letzte = log[0]?.datum ?? null;
+  const min = summe(fluege.filter(f => !letzte || f.datum > letzte));
+  const grenze = m.wartungAlle > 0 ? Math.round(m.wartungAlle * 60) : null;
+  let status = null;
+  if (grenze) {
+    const rest = dauerText(Math.max(0, grenze - min));
+    status = min >= grenze ? { k: 'rot', text: `Wartung fällig (${dauerText(min)} von ${dauerText(grenze)})` }
+      : min >= grenze * 0.9 ? { k: 'gelb', text: `Wartung bald fällig, noch ${rest}` }
+      : { k: 'gruen', text: `Wartung in ${rest}` };
+  }
+  return { log, letzte, min, grenze, status };
+}
+const akkuStufe = a => a.max > 0 ? (a.zyklen >= a.max ? 'rot' : a.zyklen >= a.max * 0.9 ? 'gelb' : 'gruen') : 'grau';
+function modellChips(m) {
+  const chips = [];
+  const st = wartungStand(m, S.fluege.filter(f => f.modellId === m.id)).status;
+  if (st && st.k !== 'gruen') chips.push(`<span class="status ${st.k}">🔧 ${esc(st.text)}</span>`);
+  for (const a of m.akkus || []) if (['rot', 'gelb'].includes(akkuStufe(a))) chips.push(`<span class="status ${akkuStufe(a)}">🔋 ${esc(a.name)} ${a.zyklen}/${a.max}</span>`);
+  return chips.length ? `<span style="display:block">${chips.join(' ')}</span>` : '';
+}
+function wartungsHinweis() {
+  const namen = S.modelle.filter(m => wartungStand(m, S.fluege.filter(f => f.modellId === m.id)).status?.k === 'rot' || (m.akkus || []).some(a => akkuStufe(a) === 'rot')).map(m => m.name);
+  if (!namen.length) return '';
+  return `<button type="button" class="hinweis rot" data-tab="modelle"><strong>🔧 Wartung fällig</strong>${esc(namen.join(', '))}. Antippen für Details.</button>`;
+}
+function auswertungHtml(eigene) {
+  if (!eigene.length) return '';
+  const min = eigene.map(flugMinuten), gesamt = min.reduce((a, b) => a + b, 0);
+  const sortiert = [...eigene].sort((a, b) => a.datum.localeCompare(b.datum));
+  const zeile = (k, v) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`;
+  const jahre = gruppen(eigene, f => f.datum.slice(0, 4)).sort((a, b) => b.k.localeCompare(a.k));
+  return `<h2>Auswertung</h2><div class="karte"><table>${zeile('Durchschnitt je Flug', dauerText(Math.round(gesamt / eigene.length)))}${zeile('Längster Flug', dauerText(Math.max(...min)))}
+    ${zeile('Flugtage', new Set(eigene.map(f => f.datum)).size)}${zeile('Erster Flug', datumText(sortiert[0].datum))}${zeile('Letzter Flug', datumText(sortiert.at(-1).datum))}
+    ${jahre.map(j => zeile(`Jahr ${j.k}`, `${j.anzahl} ${j.anzahl === 1 ? 'Flug' : 'Flüge'} · ${dauerText(j.min)}`)).join('')}</table></div>`;
+}
+function wartungHtml(m, eigene) {
+  const st = wartungStand(m, eigene);
+  return `<h2>Wartung</h2><div class="karte">
+    ${st.status ? `<span class="status ${st.status.k}">🔧 ${esc(st.status.text)}</span>` : '<div class="leise">Kein Intervall eingetragen. Unter „Bearbeiten“ kannst Du „Wartung alle … Flugstunden“ setzen.</div>'}
+    <p style="margin:8px 0">Flugzeit seit ${st.letzte ? `der Wartung am ${esc(datumText(st.letzte))}` : 'Beginn'}: <strong>${dauerText(st.min)}</strong></p>
+    <button type="button" class="knopf breit" id="wartungNeu" style="margin-top:0">Wartung eintragen</button>
+    ${st.log.slice(0, 5).map(w => `<div class="ortzeile" style="margin:8px 0 0"><span><strong>${esc(datumText(w.datum))}</strong>${w.notiz ? `<br><small class="leise">${esc(w.notiz)}</small>` : ''}</span>
+      <button type="button" class="knopf gefahr" data-wweg="${esc(w.datum)}|${esc(w.notiz)}">Löschen</button></div>`).join('')}
+    ${st.log.length > 5 ? `<div class="leise">und ${st.log.length - 5} ältere Einträge</div>` : ''}</div>`;
+}
+function akkuHtml(m) {
+  const akkus = m.akkus || [];
+  return `<h2>Akkus</h2><div class="karte">
+    ${akkus.map(a => `<div class="ortzeile" style="margin:0 0 10px"><span><strong>${esc(a.name)}</strong><br><span class="status ${akkuStufe(a)}">${a.zyklen}${a.max ? ` / ${a.max}` : ''} Zyklen</span></span>
+      <span style="display:flex;gap:6px"><button type="button" class="knopf zweit" data-akku="${esc(a.id)}" data-d="-1" aria-label="Zyklus abziehen">−1</button>
+      <button type="button" class="knopf" data-akku="${esc(a.id)}" data-d="1" aria-label="Zyklus zählen">+1</button>
+      <button type="button" class="knopf gefahr" data-akkuweg="${esc(a.id)}" aria-label="Akku löschen">✕</button></span></div>`).join('') || '<div class="leise">Noch kein Akku angelegt.</div>'}
+    <button type="button" class="knopf zweit breit" id="akkuNeu">+ Akku hinzufügen</button></div>`;
+}
 function ansichtModelle() {
   if (!S.modelle.length) return '<p class="leer">Noch keine Modelle.<br>Tippe oben auf „+ Modell“.</p>';
   return KATEGORIEN.map(k => {
@@ -598,7 +655,7 @@ function ansichtModelle() {
     if (!liste.length) return '';
     return `<h2>${esc(k)}</h2><div class="liste">${liste.map(m => `<button type="button" class="zeile" data-modell="${esc(m.id)}">${bildHtml(m)}
       <span class="mitte"><strong>${esc(m.name)}</strong><small>${m.spannweite != null ? zahlText(m.spannweite, 'cm') : ''}${m.gewicht != null ? ` · ${zahlText(m.gewicht, 'g')}` : ''}</small>
-      ${statusHtml(modellWind(m))}</span></button>`).join('')}</div>`;
+      ${statusHtml(modellWind(m))}${modellChips(m)}</span></button>`).join('')}</div>`;
   }).join('');
 }
 
@@ -731,7 +788,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.5<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.6<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -743,7 +800,7 @@ function render() {
   const ansicht = { fluege: ansichtFluege, modelle: ansichtModelle, wind: ansichtWind, uebersicht: ansichtUebersicht, mehr: ansichtMehr }[S.tab];
   const sucheAktiv = document.activeElement?.id === 'suche' ? document.activeElement.selectionStart : null;
   const regel = S.tab === 'fluege' || (S.tab === 'modelle' && zeitraumVon(heuteText()).art === 'verbot') ? regelHeute() : '';
-  $('#inhalt').innerHTML = regel + (S.tab === 'fluege' ? sicherungsHinweis() : '') + (S.tab === 'fluege' || S.tab === 'modelle' ? windBanner() : '') + ansicht();
+  $('#inhalt').innerHTML = regel + (S.tab === 'fluege' ? wartungsHinweis() + sicherungsHinweis() : '') + (S.tab === 'fluege' || S.tab === 'modelle' ? windBanner() : '') + ansicht();
   document.documentElement.style.setProperty('--kopf', $('header').offsetHeight + 'px');
   if (sucheAktiv !== null && $('#suche')) { $('#suche').focus(); $('#suche').setSelectionRange(sucheAktiv, sucheAktiv); }
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('aktiv', b.dataset.tab === S.tab));
@@ -912,17 +969,18 @@ function modellFormular(id, danach) {
     <button type="button" class="knopf gefahr" id="fotoWeg" style="flex:0 0 auto">Foto entfernen</button></div>
     <div class="paar">${zahlFeld('spannweite', 'Spannweite / Rotor-Ø (cm)', m.spannweite)}${zahlFeld('laenge', 'Länge (cm)', m.laenge)}
     ${zahlFeld('gewicht', 'Gewicht (g)', m.gewicht)}${zahlFeld('maxWind', 'Max. Wind (km/h)', m.maxWind)}</div>
+    ${zahlFeld('wartungAlle', 'Wartung alle … Flugstunden (leer = keine Erinnerung)', m.wartungAlle)}
     <label>Notiz<textarea name="notiz" rows="3">${esc(m.notiz)}</textarea></label>`, async () => {
     await bildLaedt;
     const wert = n => b.q(`[name=${n}]`).value;
     const name = wert('name').trim();
     if (!name) return formFehler(b, 'Bitte einen Namen eingeben.');
     const zahlen = {};
-    for (const n of ['spannweite', 'laenge', 'gewicht', 'maxWind']) {
+    for (const n of ['spannweite', 'laenge', 'gewicht', 'maxWind', 'wartungAlle']) {
       zahlen[n] = zahlLesen(wert(n));
-      if (Number.isNaN(zahlen[n])) return formFehler(b, 'Bitte bei Größe, Gewicht und Wind nur Zahlen eingeben, z. B. 2500 oder 12,5.');
+      if (Number.isNaN(zahlen[n])) return formFehler(b, 'Bitte bei Größe, Gewicht, Wind und Wartung nur Zahlen eingeben, z. B. 2500 oder 12,5.');
     }
-    const neu = { id: alt?.id ?? neueId(), name, kategorie: wert('kategorie'), bild, notiz: wert('notiz').trim(), ...zahlen };
+    const neu = { ...alt, id: alt?.id ?? neueId(), name, kategorie: wert('kategorie'), bild, notiz: wert('notiz').trim(), ...zahlen };
     await speichern('modelle', neu);
     if (danach) danach(neu.id);
   });
@@ -952,10 +1010,52 @@ function modellDetail(id) {
     <div class="karte"><table>${zeile('Kategorie', m.kategorie)}${zeile('Spannweite / Rotor-Ø', zahlText(m.spannweite, 'cm'))}${zeile('Länge', zahlText(m.laenge, 'cm'))}
     ${zeile('Gewicht', zahlText(m.gewicht, 'g'))}${zeile('Max. Wind', zahlText(m.maxWind, 'km/h'))}${zeile('Flüge', eigene.length)}${zeile('Flugzeit gesamt', dauerText(summe(eigene)))}</table>
     ${m.notiz ? `<p style="white-space:pre-wrap">${esc(m.notiz)}</p>` : ''}</div>
+    ${auswertungHtml(eigene)}${wartungHtml(m, eigene)}${akkuHtml(m)}
     <button type="button" class="knopf breit" id="aendern">Bearbeiten</button>
     <button type="button" class="knopf gefahr breit" id="weg">Modell löschen</button>
     ${eigene.length ? `<h2>Letzte Flüge</h2><div class="liste">${eigene.slice(0, 10).map(f => `<div class="zeile"><span class="mitte"><strong>${esc(datumText(f.datum))}</strong><small>${esc(pilotVon(f.pilotId)?.name ?? '')}</small></span><span class="rechts">${esc(f.von)}–${esc(f.bis)}<small>${dauerText(flugMinuten(f))}</small></span></div>`).join('')}</div>` : ''}`);
   b.q('#aendern').onclick = () => { b.schliessen(); modellFormular(id, modellDetail); };
+  // Änderungen an Wartung und Akkus: speichern und das Blatt an gleicher Stelle neu öffnen.
+  const aendere = async fn => {
+    const y = b.q('form').scrollTop;
+    await speichern('modelle', fn(modellVon(id)));
+    b.schliessen(); render();
+    modellDetail(id).q('form').scrollTop = y;
+  };
+  b.q('#wartungNeu').onclick = () => {
+    const w = blatt('Wartung eintragen', `<label>Datum<input type="date" name="datum" value="${heuteText()}"></label>
+      <label>Was wurde gemacht? (optional)<textarea name="notiz" rows="3"></textarea></label>`, async () => {
+      const datum = w.q('[name=datum]').value;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(datum)) return formFehler(w, 'Bitte ein Datum wählen.');
+      const notiz = w.q('[name=notiz]').value.trim();
+      w.schliessen();
+      await aendere(x => ({ ...x, wartung: [...(x.wartung || []), { datum, notiz }] }));
+      return false;
+    });
+  };
+  b.el.querySelectorAll('[data-wweg]').forEach(k => k.onclick = async () => {
+    if (!await frage('Diesen Wartungseintrag löschen?', 'Löschen')) return;
+    await aendere(x => ({ ...x, wartung: (x.wartung || []).filter(w => `${w.datum}|${w.notiz}` !== k.dataset.wweg) }));
+  });
+  b.el.querySelectorAll('[data-akku]').forEach(k => k.onclick = () => aendere(x => ({ ...x,
+    akkus: x.akkus.map(a => a.id === k.dataset.akku ? { ...a, zyklen: Math.max(0, a.zyklen + Number(k.dataset.d)) } : a) })));
+  b.el.querySelectorAll('[data-akkuweg]').forEach(k => k.onclick = async () => {
+    const a = (m.akkus || []).find(a => a.id === k.dataset.akkuweg);
+    if (!await frage(`Akku „${a?.name}“ löschen?`, 'Löschen')) return;
+    await aendere(x => ({ ...x, akkus: x.akkus.filter(a => a.id !== k.dataset.akkuweg) }));
+  });
+  b.q('#akkuNeu').onclick = () => {
+    const w = blatt('Akku hinzufügen', `<label>Name (z. B. „4S 5000 Nr. 1“)<input name="name" autocomplete="off"></label>
+      <div class="paar"><label>Bisherige Zyklen<input name="zyklen" inputmode="numeric" value="0"></label><label>Max. Zyklen (optional)<input name="max" inputmode="numeric"></label></div>`, async () => {
+      const name = w.q('[name=name]').value.trim();
+      const zyklen = zahlLesen(w.q('[name=zyklen]').value), max = zahlLesen(w.q('[name=max]').value);
+      if (!name) return formFehler(w, 'Bitte einen Namen eingeben.');
+      if (Number.isNaN(zyklen) || Number.isNaN(max) || (zyklen ?? 0) < 0 || (max ?? 1) <= 0) return formFehler(w, 'Bitte bei den Zyklen nur ganze Zahlen eingeben.');
+      w.schliessen();
+      await aendere(x => ({ ...x, akkus: [...(x.akkus || []), { id: neueId(), name, zyklen: Math.round(zyklen ?? 0), max: max == null ? null : Math.round(max) }] }));
+      return false;
+    });
+  };
   b.q('#weg').onclick = async () => {
     if (S.config.timer?.modellId === id) return frage('Mit diesem Modell läuft gerade der Timer.', 'OK', false);
     if (eigene.length) return frage(`„${m.name}“ hat ${eigene.length} gespeicherte Flüge und kann deshalb nicht gelöscht werden. Lösche zuerst diese Flüge.`, 'OK', false);
@@ -963,6 +1063,7 @@ function modellDetail(id) {
     await loeschen('modelle', id);
     b.schliessen(); render();
   };
+  return b;
 }
 
 function pilotFormular(id, danach) {
@@ -1120,6 +1221,14 @@ async function sicherungExportieren() {
 }
 
 /** Prüft eine Sicherungsdatei und übernimmt nur bekannte Felder mit gültigen Werten. */
+function wartungUndAkkus(m) {
+  const zahl = v => typeof v === 'number' && Number.isFinite(v) ? v : null;
+  const wartung = (Array.isArray(m.wartung) ? m.wartung : []).filter(w => /^\d{4}-\d{2}-\d{2}$/.test(w?.datum))
+    .map(w => ({ datum: w.datum, notiz: typeof w.notiz === 'string' ? w.notiz : '' }));
+  const akkus = (Array.isArray(m.akkus) ? m.akkus : []).filter(a => typeof a?.id === 'string' && a.id && typeof a.name === 'string' && a.name)
+    .map(a => ({ id: a.id, name: a.name, zyklen: Math.max(0, Math.round(zahl(a.zyklen) ?? 0)), max: zahl(a.max) }));
+  return { ...(wartung.length ? { wartung } : {}), ...(akkus.length ? { akkus } : {}) };
+}
 function sicherungPruefen(d) {
   const ungueltig = () => { throw new Error('Das ist keine gültige Sicherung von FlugDatenErfassung.'); };
   if (!d || d.app !== 'FlugDatenErfassung' || !LISTEN.every(n => Array.isArray(d[n]))) ungueltig();
@@ -1132,7 +1241,8 @@ function sicherungPruefen(d) {
   const modelle = d.modelle.map(m => ({
     id: pflicht(m.id), name: pflicht(m.name), kategorie: KATEGORIEN.includes(m.kategorie) ? m.kategorie : ungueltig(),
     bild: /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(m.bild) ? m.bild : '', notiz: text(m.notiz),
-    spannweite: zahl(m.spannweite), laenge: zahl(m.laenge), gewicht: zahl(m.gewicht), maxWind: zahl(m.maxWind), ...zeitstempel(m)
+    spannweite: zahl(m.spannweite), laenge: zahl(m.laenge), gewicht: zahl(m.gewicht), maxWind: zahl(m.maxWind), wartungAlle: zahl(m.wartungAlle), ...zeitstempel(m),
+    ...wartungUndAkkus(m)
   }));
   const zeit = /^([01]\d|2[0-3]):[0-5]\d$/;
   const fluege = d.fluege.map(f => ({
@@ -1154,7 +1264,7 @@ function sicherungPruefen(d) {
 /** Inhalt eines Eintrags zum Vergleichen: ohne Änderungszeit und leere Felder, Schlüssel sortiert. */
 function inhalt(o) {
   const ohneLeer = v => v && typeof v === 'object'
-    ? Object.fromEntries(Object.keys(v).sort().filter(k => k !== 'geaendert' && v[k] != null && v[k] !== '').map(k => [k, ohneLeer(v[k])]))
+    ? Object.fromEntries(Object.keys(v).sort().filter(k => k !== 'geaendert' && v[k] != null && v[k] !== '' && !(Array.isArray(v[k]) && !v[k].length)).map(k => [k, ohneLeer(v[k])]))
     : v;
   return JSON.stringify(ohneLeer(o));
 }
@@ -1212,7 +1322,7 @@ function zusammenfuehren(lokal, fremd, jetzt = Date.now()) {
   const dort = { pilots: fremd.pilots.map(umEintrag), modelle: fremd.modelle.map(umEintrag), fluege: fremd.fluege.map(umFlug) };
 
   const konflikte = new Set();
-  const leer = v => v == null || v === '';
+  const leer = v => v == null || v === '' || (Array.isArray(v) && !v.length);
   /** x ist die Fassung dieses Geräts, y die aus der Datei. */
   function waehle(x, y) {
     const zx = x.geaendert || 0, zy = y.geaendert || 0;
