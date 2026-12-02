@@ -1,4 +1,4 @@
-FlugDatenErfassung 1.7 - Anleitung
+FlugDatenErfassung 1.8 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -140,8 +140,10 @@ E) DATENSICHERUNG (wichtig!)
 ----------------------------
 Die Daten liegen im Speicher der App auf dem jeweiligen Gerät, nicht in
 einer Datei und nicht auf GitHub.
-Reiter "Mehr" > "Sicherung exportieren" > z. B. "In Dateien sichern" >
-iCloud Drive. Wenn Du die App vom Home-Bildschirm entfernst oder die
+Reiter "Mehr" > "Sicherung exportieren".
+iPhone: im Teilen-Menü "In Dateien sichern" > iCloud Drive.
+MacBook: Die Datei landet direkt im Ordner "Downloads" (zum Abgleich
+von dort wählen, oder in iCloud Drive verschieben). Wenn Du die App vom Home-Bildschirm entfernst oder die
 Website-Daten löschst, sind die Daten auf dem Gerät weg.
 
 iPHONE UND MACBOOK
@@ -182,7 +184,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.7.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.8.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.

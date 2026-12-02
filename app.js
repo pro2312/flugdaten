@@ -833,7 +833,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.7<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.8<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -1223,7 +1223,8 @@ function ortSuche() {
 /* ---------- Export und Sicherung ---------- */
 async function dateiAusgeben(name, typ, inhalt) {
   const datei = new File([inhalt], name, { type: typ });
-  if (navigator.canShare?.({ files: [datei] })) {
+  // Das Teilen-Menü nur auf Geräten mit Touchscreen (iPhone, iPad). Am Mac wird die Datei direkt in „Downloads“ gespeichert.
+  if (navigator.maxTouchPoints > 1 && navigator.canShare?.({ files: [datei] })) {
     try { await navigator.share({ files: [datei] }); return true; }
     catch (e) { if (e.name === 'AbortError') return false; }
   }
