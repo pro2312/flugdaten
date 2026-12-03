@@ -1,4 +1,4 @@
-FlugDatenErfassung 1.9.1 - Anleitung
+FlugDatenErfassung 1.9.2 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -232,7 +232,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.9.1.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.9.2.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.

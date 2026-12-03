@@ -837,7 +837,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.9.1<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.9.2<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -1505,11 +1505,16 @@ async function dbZugriff() {
   await configSpeichern({ dropbox: { ...d, access: j.access_token, ablauf: Date.now() + (j.expires_in - 120) * 1000 } });
   return j.access_token;
 }
+/** Dropbox-Fehler samt dessen Meldung, damit die Ursache erkennbar ist. */
+async function dbFehler(r) {
+  const t = (await r.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 180);
+  return new Error(`Dropbox-Fehler ${r.status}${t ? ': ' + t : ''}`);
+}
 async function dbHolen(token) {
   const r = await fetch('https://content.dropboxapi.com/2/files/download', { method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Dropbox-API-Arg': JSON.stringify({ path: DB_PFAD }) } });
-  if (r.status === 409) { if ((await r.text()).includes('not_found')) return null; throw new Error('Dropbox: Datei nicht lesbar.'); }
-  if (!r.ok) throw new Error(`Dropbox-Fehler ${r.status}`);
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': JSON.stringify({ path: DB_PFAD }) }, body: '' });
+  if (r.status === 409) { const t = await r.text(); if (t.includes('not_found')) return null; throw new Error('Dropbox: Datei nicht lesbar. ' + t.slice(0, 160)); }
+  if (!r.ok) throw await dbFehler(r);
   const rev = JSON.parse(r.headers.get('dropbox-api-result') || '{}').rev;
   return { rev, text: await r.text() };
 }
@@ -1519,7 +1524,7 @@ async function dbSenden(token, text, rev) {
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream',
       'Dropbox-API-Arg': JSON.stringify({ path: DB_PFAD, mode: rev ? { '.tag': 'update', update: rev } : 'add', autorename: false, mute: true }) } });
   if (r.status === 409) return false;
-  if (!r.ok) throw new Error(`Dropbox-Fehler ${r.status}`);
+  if (!r.ok) throw await dbFehler(r);
   return true;
 }
 function syncStatusZeigen() {
