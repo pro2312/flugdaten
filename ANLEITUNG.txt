@@ -1,4 +1,4 @@
-FlugDatenErfassung 1.9 - Anleitung
+FlugDatenErfassung 1.9.1 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -166,9 +166,11 @@ EINMALIG in Dropbox (am MacBook, im Browser):
 
 AUF JEDEM GERÄT (iPhone und MacBook) einmal:
 6. In der App Reiter "Mehr" > "Dropbox-Abgleich": App key einfügen >
-   "Mit Dropbox verbinden". Dropbox öffnet sich: "Weiter" und
-   "Zulassen". Dropbox zeigt einen Code an: kopieren.
-7. Zurück in die App wechseln, Code einfügen > "Verbindung abschließen".
+   "1. Weiter zu Dropbox". Darunter erscheint ein blauer Link
+   "2. Dropbox öffnen und Zulassen tippen": antippen. Dropbox öffnet
+   sich: "Weiter" und "Zulassen". Dropbox zeigt einen Code an: kopieren.
+7. Zurück in die App wechseln, Code einfügen (Feld 3) >
+   "4. Verbindung abschließen".
 Fertig. Das zweite Gerät bekommt die Daten beim ersten Abgleich.
 
 Gut zu wissen:
@@ -230,7 +232,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.9.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.9.1.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.

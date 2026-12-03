@@ -837,7 +837,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.9<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.9.1<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -1568,11 +1568,11 @@ async function dropboxVerbinden() {
   if (!/^[a-z0-9]{8,30}$/i.test(key)) return frage('Bitte den „App key“ aus der Dropbox-App eingeben (nur Buchstaben und Zahlen).', 'OK', false);
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)));
   const challenge = base64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
-  await configSpeichern({ dropboxWartend: { key, verifier } });
   const url = 'https://www.dropbox.com/oauth2/authorize?' + new URLSearchParams({ client_id: key, response_type: 'code', code_challenge: challenge,
     code_challenge_method: 'S256', token_access_type: 'offline' });
+  // Kein automatisches Öffnen (Safari blockiert das): Die Seite öffnet sich über einen Link, den man selbst antippt.
+  await configSpeichern({ dropboxWartend: { key, verifier, url } });
   render();
-  window.open(url, '_blank', 'noopener');
 }
 async function dropboxCode() {
   const w = S.config.dropboxWartend, code = ($('#dbCode')?.value || '').trim();
@@ -1603,9 +1603,11 @@ function dropboxKarte() {
     <div class="knopfreihe"><button type="button" class="knopf" data-akt="dbjetzt">Jetzt abgleichen</button><button type="button" class="knopf gefahr" data-akt="dbtrennen">Trennen</button></div></div>`;
   return `<h2>Dropbox-Abgleich</h2><div class="karte"><p style="margin-top:0">Gleicht iPhone und MacBook automatisch über Dein Dropbox-Konto ab. Einrichtung siehe Anleitung („Dropbox-Abgleich“).</p>
     <label>App key aus der Dropbox-App<input id="dbKey" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(w?.key ?? '')}"></label>
-    <button type="button" class="knopf breit" data-akt="dbverbinden" style="margin-top:0">${w ? 'Neu bei Dropbox anmelden' : 'Mit Dropbox verbinden'}</button>
-    ${w ? `<label style="margin-top:12px">Code, den Dropbox anzeigt<input id="dbCode" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-    <button type="button" class="knopf breit" data-akt="dbcode" style="margin-top:0">Verbindung abschließen</button>` : ''}</div>`;
+    <button type="button" class="knopf ${w ? 'zweit ' : ''}breit" data-akt="dbverbinden" style="margin-top:0">${w ? 'Von vorn beginnen (neuer Code)' : '1. Weiter zu Dropbox'}</button>
+    ${w?.url ? `<a class="knopf breit" id="dbLink" href="${esc(w.url)}" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none;margin-top:12px">2. Dropbox öffnen und „Zulassen“ tippen</a>
+    <p class="leise" style="margin:6px 0 0">Dropbox zeigt danach einen Code an. Kopiere ihn und komm hierher zurück.</p>
+    <label style="margin-top:12px">3. Code von Dropbox hier einfügen<input id="dbCode" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <button type="button" class="knopf breit" data-akt="dbcode" style="margin-top:0">4. Verbindung abschließen</button>` : ''}</div>`;
 }
 
 /* ---------- Start ---------- */
