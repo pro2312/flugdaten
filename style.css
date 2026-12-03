@@ -127,6 +127,10 @@ td.gruen { color: var(--gruen); font-weight: 700; background: none; }
   #druck th, #druck td { text-align: left; border-bottom: 1px solid #999; padding: 3px 4px; }
   #druck tr { break-inside: avoid; }
 }
+.akkuwahl { margin: 4px 0 6px; }
+.akkuchip { display: inline-flex; align-items: center; margin: 4px 8px 4px 0; padding: 9px 12px; border-radius: 10px; background: var(--grauBg); color: var(--text); font-size: 15px; }
+.akkuchip input { display: inline-block; width: 20px; min-height: 0; height: 20px; margin: 0 8px 0 0; padding: 0; }
+.akkuchip small { color: var(--leise); font-size: 12px; }
 .verwerfen { display: block; margin: 0 auto; border: 0; background: none; color: var(--leise); padding: 8px; font-size: 14px; text-decoration: underline; }
 .bilanz { border-top: 1px solid var(--linie); margin-top: 10px; padding-top: 8px; }
 .pilotname { margin: 0 0 4px; font-size: 24px; font-weight: 700; overflow-wrap: anywhere; }

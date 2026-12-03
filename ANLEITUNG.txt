@@ -1,4 +1,4 @@
-FlugDatenErfassung 1.9.2 - Anleitung
+FlugDatenErfassung 2.0 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -81,8 +81,14 @@ AUSWERTUNG, WARTUNG, AKKUS (Reiter "Modelle" > Modell antippen)
   Gezählt werden Flüge NACH dem Wartungsdatum. Ab 90 % des Intervalls
   gelb, ab 100 % rot und ein Hinweis auf der Seite "Flüge".
 - Akkus: "+ Akku hinzufügen" (Name, bisherige Zyklen, max. Zyklen).
-  Nach jedem Laden "+1" antippen, "-1" zum Korrigieren. Ab 90 %
-  gelb, ab dem Limit rot. Die Zyklen werden von Hand gezählt.
+  Beim Flug den Akku wählen, dann zählt der Zyklus von selbst:
+  * Seite "Flüge", vor START: Unter dem Flugzeug erscheinen die Akkus
+    des Modells zum Antippen (auch mehrere). Die Wahl wird gemerkt.
+    Hat ein Modell nur einen Akku, ist er schon gewählt.
+  * Flug von Hand oder beim Bearbeiten: Feld "Akku" im Formular.
+  Angezeigt wird: bisherige Zyklen + Flüge mit diesem Akku. "+1"/"-1"
+  ändert nur die Zahl "bisher", z. B. für Ladungen ohne Flug. Ab 90 %
+  gelb, ab dem Limit rot. Die Akkus stehen auch in der Tabelle (CSV).
 - Beim Abgleich iPhone/MacBook gilt für ein Modell (samt Akkus und
   Wartung) die zuletzt geänderte Fassung. Zählst Du auf beiden Geräten
   Zyklen, vor dem Zählen erst abgleichen.
@@ -232,7 +238,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.9.2.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.0.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.
