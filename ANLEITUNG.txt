@@ -1,4 +1,4 @@
-FlugDatenErfassung 1.8 - Anleitung
+FlugDatenErfassung 1.9 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -146,12 +146,58 @@ MacBook: Die Datei landet direkt im Ordner "Downloads" (zum Abgleich
 von dort wählen, oder in iCloud Drive verschieben). Wenn Du die App vom Home-Bildschirm entfernst oder die
 Website-Daten löschst, sind die Daten auf dem Gerät weg.
 
-iPHONE UND MACBOOK
-------------------
+DROPBOX-ABGLEICH (empfohlen: iPhone und MacBook automatisch abgleichen)
+-----------------------------------------------------------------------
+Die App legt die Flugdaten als eine Datei (flugdaten.json) im Ordner
+Dropbox/Apps/<Name Deiner Dropbox-App>/ ab. Beide Geräte gleichen sich
+darüber automatisch ab: beim Öffnen der App und etwa 3 Sekunden nach
+jeder Eingabe. Es sind nur Dein Dropbox-Konto und GitHub beteiligt.
+
+EINMALIG in Dropbox (am MacBook, im Browser):
+1. https://www.dropbox.com/developers/apps öffnen, anmelden,
+   "Create app".
+2. "Scoped access" wählen, dann "App folder".
+3. Einen Namen vergeben (muss weltweit einmalig sein, z. B.
+   "FlugDaten-Pro2312") > "Create app".
+4. Reiter "Permissions": Haken bei "files.content.write" und
+   "files.content.read" setzen > unten "Submit". (Das muss VOR dem
+   Verbinden geschehen.)
+5. Reiter "Settings": den "App key" kopieren (nicht den App secret).
+
+AUF JEDEM GERÄT (iPhone und MacBook) einmal:
+6. In der App Reiter "Mehr" > "Dropbox-Abgleich": App key einfügen >
+   "Mit Dropbox verbinden". Dropbox öffnet sich: "Weiter" und
+   "Zulassen". Dropbox zeigt einen Code an: kopieren.
+7. Zurück in die App wechseln, Code einfügen > "Verbindung abschließen".
+Fertig. Das zweite Gerät bekommt die Daten beim ersten Abgleich.
+
+Gut zu wissen:
+- Neue Einträge, Änderungen und Löschungen werden übertragen. Bei einer
+  Änderung am selben Eintrag gilt die neuere. Gleichzeitiges Bearbeiten
+  ist kein Problem. Zählst Du auf beiden Geräten dieselben Akkuzyklen
+  ohne Abgleich dazwischen, gilt die zuletzt geänderte Fassung.
+- Ohne Internet arbeitet die App normal weiter. Der Abgleich holt sich
+  das nach, sobald wieder Internet da ist (App neu öffnen oder "Jetzt
+  abgleichen").
+- Das Zugangsmerkmal steht nur auf dem Gerät und wird nicht in
+  Sicherungsdateien geschrieben. "Trennen" beendet die Verbindung, die
+  Daten bleiben auf dem Gerät und in Dropbox.
+- Die Datei in Dropbox NICHT von Hand ändern oder löschen. Wurde sie
+  gelöscht, legt der nächste Abgleich sie neu an.
+- Der Standort, der Flugplatz, der laufende Timer und die Auswahl auf
+  der ersten Seite bleiben je Gerät. Den Flugplatz also auf beiden
+  Geräten festlegen.
+- "Alles ersetzen" ist bei aktivem Dropbox-Abgleich wirkungslos, weil
+  die Daten aus Dropbox wieder hinzukommen: dafür vorher "Trennen".
+- Die Dateisicherung unter "Datensicherung" bleibt als zusätzliche
+  Absicherung sinnvoll.
+
+iPHONE UND MACBOOK OHNE DROPBOX (von Hand)
+------------------------------------------
 Auf dem MacBook https://pro2312.github.io/flugdaten/ in Safari öffnen,
 am besten über "Ablage" > "Zum Dock hinzufügen" als eigene App, und
 immer dieselbe Variante benutzen (jede hat ihren eigenen Speicher).
-Beide Geräte brauchen Version 1.4 oder neuer (Abgleich).
+Beide Geräte brauchen Version 1.4 oder neuer.
 
 Abgleich in beide Richtungen:
 1. iPhone: "Sicherung exportieren" nach iCloud Drive.
@@ -184,7 +230,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.8.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 1.9.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.

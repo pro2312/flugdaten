@@ -56,12 +56,14 @@ async function speichern(name, obj, ergaenzung) {
   const neu = { ...obj, geaendert };
   await transaktion([name], t => t.objectStore(name).put(neu));
   if (i < 0) S[name].push(neu); else S[name][i] = neu;
+  syncPlanen();
 }
 async function loeschen(name, id) {
   const config = { ...S.config, id: 'config', geloescht: { ...S.config.geloescht, [id]: Date.now() } };
   await transaktion([name, 'config'], t => { t.objectStore(name).delete(id); t.objectStore('config').put(config); });
   S[name] = S[name].filter(x => x.id !== id);
   S.config = config;
+  syncPlanen();
 }
 async function configSpeichern(teil) {
   const neu = { ...S.config, ...teil, id: 'config' };
@@ -537,6 +539,7 @@ const timerStoppen = () => {
     const config = { ...S.config, timer: null, letzterPilot: t.pilotId, letztesModell: t.modellId };
     // Flug eintragen und Timer beenden in einem Schritt, damit nichts verloren geht oder doppelt entsteht.
     await transaktion(['fluege', 'config'], tx => { tx.objectStore('fluege').put(flug); tx.objectStore('config').put(config); });
+    syncPlanen();
     S.fluege.push(flug); S.config = config; S.jahr = datum.slice(0, 4); S.suche = '';
     const regel = pruefeRegel(datum, von, bis, flug.ort);
     meldung(`Flug eingetragen: ${von}–${bis} (${dauerText(flugMinuten(flug))})`);
@@ -825,6 +828,7 @@ function ansichtMehr() {
       return `<button type="button" class="zeile" data-pilot="${esc(p.id)}"><span class="mitte"><strong>${esc(p.name)}</strong></span><span class="rechts">${dauerText(summe(eigene))}<small>${eigene.length} ${eigene.length === 1 ? 'Flug' : 'Flüge'}</small></span></button>`;
     }).join('')}<button type="button" class="zeile" data-akt="neuerpilot" style="color:var(--akzent)">+ Pilot hinzufügen</button></div>
     <h2>Flugzeiten im Jahr</h2><div class="liste">${ZEITRAEUME.map(z => `<div class="zeile"><span class="mitte"><strong>${z.zeit}${z === zeitraumVon(heuteText()) ? ' <span class="status grau">jetzt</span>' : ''}</strong><small>${REGELTEXT[z.art]}</small></span></div>`).join('')}</div>
+    ${dropboxKarte()}
     <h2>Datensicherung</h2><div class="karte"><p style="margin-top:0">Deine Daten liegen nur auf diesem Gerät. Sichere sie regelmäßig als Datei, z. B. in die App „Dateien“ oder iCloud Drive.</p>
     <p class="leise">Letzte Sicherung: ${S.config.letzteSicherung ? esc(datumText(S.config.letzteSicherung)) : 'noch nie'}</p>
     <button type="button" class="knopf breit" data-akt="sichern">Sicherung exportieren</button>
@@ -833,7 +837,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.8<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 1.9<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -1259,7 +1263,7 @@ function csvExport() {
   dateiAusgeben(`Fluege_${heuteText()}.csv`, 'text/csv', '﻿' + [kopf, ...zeilen].map(z => z.map(zelle).join(';')).join('\r\n'));
 }
 async function sicherungExportieren() {
-  const daten = { app: 'FlugDatenErfassung', version: 1, erstellt: new Date().toISOString(), pilots: S.pilots, modelle: S.modelle, fluege: S.fluege, config: S.config };
+  const daten = { app: 'FlugDatenErfassung', version: 1, erstellt: new Date().toISOString(), pilots: S.pilots, modelle: S.modelle, fluege: S.fluege, config: ohneGeheimnisse(S.config) };
   if (await dateiAusgeben(`FlugDaten_Sicherung_${heuteText()}_${uhrText(new Date()).replace(':', '')}.json`, 'application/json', JSON.stringify(daten))) {
     await configSpeichern({ letzteSicherung: heuteText() });
     render();
@@ -1465,7 +1469,8 @@ async function sicherungMischen(datei) {
 async function sicherungEinlesen(datei) {
   try {
     const d = await sicherungLesen(datei);
-    if (!await frage(`Alles ersetzen?\n\nDie Datei enthält ${d.fluege.length} Flüge, ${d.modelle.length} Modelle, ${d.pilots.length} Piloten.\n\nAlle jetzigen Daten auf diesem Gerät gehen dabei verloren.${S.config.timer ? '\nDie laufende Zeitmessung wird verworfen.' : ''}`, 'Ersetzen')) return;
+    if (!await frage(`Alles ersetzen?\n\nDie Datei enthält ${d.fluege.length} Flüge, ${d.modelle.length} Modelle, ${d.pilots.length} Piloten.\n\nAlle jetzigen Daten auf diesem Gerät gehen dabei verloren.${S.config.dropbox ? '\n\nAchtung: Der Dropbox-Abgleich ist aktiv. Die Daten aus Dropbox kommen beim nächsten Abgleich wieder dazu. Trenne dafür zuerst die Verbindung.' : ''}${S.config.timer ? '\nDie laufende Zeitmessung wird verworfen.' : ''}`, 'Ersetzen')) return;
+    if (S.config.dropbox) d.config.dropbox = S.config.dropbox;
     await allesSchreiben(d);
     S.heute = null; S.uPilot = ''; S.windModell = '';
     render(); windLaden(true);
@@ -1473,6 +1478,134 @@ async function sicherungEinlesen(datei) {
   } catch (e) {
     await frage(e.message || 'Einlesen fehlgeschlagen.', 'OK', false);
   }
+}
+
+/* ---------- Dropbox-Abgleich ---------- */
+// Die Daten liegen als eine Datei im App-Ordner des eigenen Dropbox-Kontos. Beide Geräte gleichen sich über sie ab
+// (dieselbe Zusammenführung wie bei „Zusammenführen“). Anmeldung: OAuth mit PKCE, ohne Weiterleitung (Code wird eingefügt).
+const DB_PFAD = '/flugdaten.json';
+const base64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const ohneGeheimnisse = c => { const { dropbox, dropboxWartend, ...rest } = c; return rest; };
+const kanon = d => JSON.stringify([...LISTEN.map(n => [...d[n]].sort((a, b) => a.id < b.id ? -1 : 1).map(x => inhaltMitZeit(x))),
+  Object.entries(d.config.geloescht || {}).sort(), Object.entries(d.config.alias || {}).sort()]);
+const inhaltMitZeit = o => JSON.stringify(Object.fromEntries(Object.keys(o).sort().filter(k => o[k] != null && !(Array.isArray(o[k]) && !o[k].length)).map(k => [k, o[k]])));
+
+async function dbToken(formular) {
+  const r = await fetch('https://api.dropboxapi.com/oauth2/token', { method: 'POST', body: new URLSearchParams(formular) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error_description || 'Anmeldung bei Dropbox fehlgeschlagen.'), { anmeldung: true });
+  return j;
+}
+async function dbZugriff() {
+  const d = S.config.dropbox;
+  if (d.access && Date.now() < d.ablauf) return d.access;
+  let j;
+  try { j = await dbToken({ grant_type: 'refresh_token', refresh_token: d.refresh, client_id: d.key }); }
+  catch (e) { throw e.anmeldung ? Object.assign(new Error('Die Verbindung zu Dropbox ist abgelaufen. Bitte neu verbinden.'), { anmeldung: true }) : e; }
+  await configSpeichern({ dropbox: { ...d, access: j.access_token, ablauf: Date.now() + (j.expires_in - 120) * 1000 } });
+  return j.access_token;
+}
+async function dbHolen(token) {
+  const r = await fetch('https://content.dropboxapi.com/2/files/download', { method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Dropbox-API-Arg': JSON.stringify({ path: DB_PFAD }) } });
+  if (r.status === 409) { if ((await r.text()).includes('not_found')) return null; throw new Error('Dropbox: Datei nicht lesbar.'); }
+  if (!r.ok) throw new Error(`Dropbox-Fehler ${r.status}`);
+  const rev = JSON.parse(r.headers.get('dropbox-api-result') || '{}').rev;
+  return { rev, text: await r.text() };
+}
+/** false bei Konflikt (inzwischen von einem anderen Gerät geändert). */
+async function dbSenden(token, text, rev) {
+  const r = await fetch('https://content.dropboxapi.com/2/files/upload', { method: 'POST', body: text,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream',
+      'Dropbox-API-Arg': JSON.stringify({ path: DB_PFAD, mode: rev ? { '.tag': 'update', update: rev } : 'add', autorename: false, mute: true }) } });
+  if (r.status === 409) return false;
+  if (!r.ok) throw new Error(`Dropbox-Fehler ${r.status}`);
+  return true;
+}
+function syncStatusZeigen() {
+  const e = $('#syncStatus');
+  if (e) e.textContent = S.sync?.text ?? '';
+}
+async function dropboxAbgleich() {
+  if (!S.config.dropbox || S.syncLaeuft) return;
+  S.syncLaeuft = true;
+  S.sync = { text: 'Abgleich läuft …' }; syncStatusZeigen();
+  try {
+    if (navigator.onLine === false) throw new Error('Kein Internet.');
+    const token = await dbZugriff();
+    let geaendert = false, fertig = false;
+    for (let versuch = 0; versuch < 4 && !fertig; versuch++) {
+      const fern = await dbHolen(token);
+      const stand = { pilots: S.pilots, modelle: S.modelle, fluege: S.fluege, config: S.config };
+      let d = stand;
+      if (fern) {
+        let fremd;
+        try { fremd = sicherungPruefen(JSON.parse(fern.text)); } catch { throw new Error('Die Datei in Dropbox ist beschädigt.'); }
+        d = zusammenfuehren(stand, fremd).daten;
+      }
+      if (kanon(d) !== kanon(stand)) { await allesSchreiben(d); geaendert = true; }
+      const teilen = { app: 'FlugDatenErfassung', version: 1, erstellt: new Date().toISOString(), pilots: S.pilots, modelle: S.modelle, fluege: S.fluege,
+        config: { geloescht: S.config.geloescht || {}, alias: S.config.alias || {} } };
+      const gleich = fern && (() => { try { return kanon(sicherungPruefen(JSON.parse(fern.text))) === kanon(teilen); } catch { return false; } })();
+      fertig = gleich || await dbSenden(token, JSON.stringify(teilen), fern?.rev);
+    }
+    if (!fertig) throw new Error('Dropbox war ständig in Bewegung. Bitte später erneut versuchen.');
+    S.sync = { text: `Zuletzt abgeglichen: ${uhrText(new Date())} Uhr`, ok: true };
+    if (geaendert && !$('.blatt') && !$('.frage') && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) render();
+  } catch (e) {
+    S.sync = { text: `Abgleich nicht möglich: ${e instanceof TypeError ? 'keine Verbindung zu Dropbox (Internet?)' : e.message || 'Fehler'}`, fehler: true, anmeldung: !!e.anmeldung };
+  } finally {
+    S.syncLaeuft = false; syncStatusZeigen();
+  }
+}
+function syncPlanen() {
+  if (!S.config.dropbox) return;
+  clearTimeout(S.syncTimer);
+  S.syncTimer = setTimeout(dropboxAbgleich, 3000);
+}
+async function dropboxVerbinden() {
+  const key = ($('#dbKey')?.value || S.config.dropboxWartend?.key || '').trim();
+  if (!/^[a-z0-9]{8,30}$/i.test(key)) return frage('Bitte den „App key“ aus der Dropbox-App eingeben (nur Buchstaben und Zahlen).', 'OK', false);
+  const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)));
+  const challenge = base64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  await configSpeichern({ dropboxWartend: { key, verifier } });
+  const url = 'https://www.dropbox.com/oauth2/authorize?' + new URLSearchParams({ client_id: key, response_type: 'code', code_challenge: challenge,
+    code_challenge_method: 'S256', token_access_type: 'offline' });
+  render();
+  window.open(url, '_blank', 'noopener');
+}
+async function dropboxCode() {
+  const w = S.config.dropboxWartend, code = ($('#dbCode')?.value || '').trim();
+  if (!w) return;
+  if (!code) return frage('Bitte den Code einfügen, den Dropbox Dir anzeigt.', 'OK', false);
+  try {
+    const j = await dbToken({ code, grant_type: 'authorization_code', code_verifier: w.verifier, client_id: w.key });
+    if (!j.refresh_token) throw new Error('Dropbox hat keine dauerhafte Verbindung erlaubt.');
+    const { dropboxWartend, ...rest } = S.config;
+    const neu = { ...rest, dropbox: { key: w.key, refresh: j.refresh_token, access: j.access_token, ablauf: Date.now() + (j.expires_in - 120) * 1000 } };
+    await transaktion(['config'], t => t.objectStore('config').put(neu));
+    S.config = neu; render();
+    meldung('Mit Dropbox verbunden.');
+    dropboxAbgleich();
+  } catch (e) { await frage(e.message || 'Verbinden fehlgeschlagen.', 'OK', false); }
+}
+async function dropboxTrennen() {
+  if (!await frage('Verbindung zu Dropbox trennen? Die Daten bleiben auf diesem Gerät und in Dropbox.', 'Trennen')) return;
+  const { dropbox, dropboxWartend, ...rest } = S.config;
+  await transaktion(['config'], t => t.objectStore('config').put(rest));
+  S.config = rest; S.sync = null; render();
+}
+function dropboxKarte() {
+  const d = S.config.dropbox, w = S.config.dropboxWartend;
+  if (d) return `<h2>Dropbox-Abgleich</h2><div class="karte"><strong>✅ Mit Dropbox verbunden</strong>
+    <p class="leise" style="margin:4px 0 10px" id="syncStatus">${esc(S.sync?.text ?? '')}</p>
+    <p class="leise" style="margin:0 0 10px">Änderungen werden automatisch abgeglichen, beim Öffnen der App und kurz nach jeder Eingabe.</p>
+    <div class="knopfreihe"><button type="button" class="knopf" data-akt="dbjetzt">Jetzt abgleichen</button><button type="button" class="knopf gefahr" data-akt="dbtrennen">Trennen</button></div></div>`;
+  return `<h2>Dropbox-Abgleich</h2><div class="karte"><p style="margin-top:0">Gleicht iPhone und MacBook automatisch über Dein Dropbox-Konto ab. Einrichtung siehe Anleitung („Dropbox-Abgleich“).</p>
+    <label>App key aus der Dropbox-App<input id="dbKey" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(w?.key ?? '')}"></label>
+    <button type="button" class="knopf breit" data-akt="dbverbinden" style="margin-top:0">${w ? 'Neu bei Dropbox anmelden' : 'Mit Dropbox verbinden'}</button>
+    ${w ? `<label style="margin-top:12px">Code, den Dropbox anzeigt<input id="dbCode" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <button type="button" class="knopf breit" data-akt="dbcode" style="margin-top:0">Verbindung abschließen</button>` : ''}</div>`;
 }
 
 /* ---------- Start ---------- */
@@ -1488,7 +1621,7 @@ document.addEventListener('click', e => {
   else if (d.akt) ({
     neuerflug: () => flugFormular(), neuesmodell: () => modellFormular(), neuerpilot: () => pilotFormular(),
     gps: gpsOrt, ortsuche: ortSuche, ortname: ortUmbenennen, windneu: () => windLaden(true), csv: csvExport, sichern: sicherungExportieren,
-    platzsetzen: platzSetzen, platzradius: platzRadius, platzweg: platzEntfernen, drucken: drucken, timerstart: timerStarten, timerstop: timerStoppen, timerweg: timerVerwerfen,
+    dbverbinden: dropboxVerbinden, dbcode: dropboxCode, dbjetzt: dropboxAbgleich, dbtrennen: dropboxTrennen, platzsetzen: platzSetzen, platzradius: platzRadius, platzweg: platzEntfernen, drucken: drucken, timerstart: timerStarten, timerstop: timerStoppen, timerweg: timerVerwerfen,
     mehrzeigen: () => { S.anzahl += SEITE; $('#tabelle').innerHTML = tabelleHtml(); }
   })[d.akt]?.();
 });
@@ -1519,7 +1652,8 @@ function regelmaessig() {
   if (document.visibilityState !== 'visible') return;
   windLaden();
   // Anzeige erneuern (veraltete Winddaten, Tageswechsel), aber keine offene Auswahlliste stören.
-  if (!$('.blatt') && document.activeElement?.tagName !== 'SELECT') render();
+  dropboxAbgleich();
+  if (!$('.blatt') && !['SELECT', 'INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) render();
 }
 
 (async function start() {
@@ -1533,6 +1667,7 @@ function regelmaessig() {
   navigator.storage?.persist?.();
   render();
   windLaden(true);
+  dropboxAbgleich();
   document.addEventListener('visibilitychange', regelmaessig);
   setInterval(regelmaessig, 5 * 60 * 1000);
   setInterval(timerAnzeigen, 500);

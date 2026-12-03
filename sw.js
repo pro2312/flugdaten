@@ -1,5 +1,5 @@
 // Hält die Programmdateien auch ohne Internet bereit. Wetterdaten werden nicht zwischengespeichert.
-const CACHE = 'flugdaten-v9';
+const CACHE = 'flugdaten-v10';
 const DATEIEN = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
