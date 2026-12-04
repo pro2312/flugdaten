@@ -127,6 +127,12 @@ td.gruen { color: var(--gruen); font-weight: 700; background: none; }
   #druck th, #druck td { text-align: left; border-bottom: 1px solid #999; padding: 3px 4px; }
   #druck tr { break-inside: avoid; }
 }
+.dia { display: block; width: 100%; height: auto; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.dline { fill: none; stroke: var(--akzent); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.dgrid { stroke: var(--linie); stroke-width: 1; }
+.dtext { fill: var(--leise); font-size: 10px; font-family: inherit; }
+.dcur { stroke: var(--leise); stroke-width: 1; stroke-dasharray: 3 3; }
+.dpunkt { fill: var(--akzent); }
 .akkuwahl { margin: 4px 0 6px; }
 .akkuchip { display: inline-flex; align-items: center; margin: 4px 8px 4px 0; padding: 9px 12px; border-radius: 10px; background: var(--grauBg); color: var(--text); font-size: 15px; }
 .akkuchip input { display: inline-block; width: 20px; min-height: 0; height: 20px; margin: 0 8px 0 0; padding: 0; }

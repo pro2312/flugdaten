@@ -1,4 +1,4 @@
-FlugDatenErfassung 2.0.1 - Anleitung
+FlugDatenErfassung 2.1 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -92,6 +92,20 @@ AUSWERTUNG, WARTUNG, AKKUS (Reiter "Modelle" > Modell antippen)
 - Beim Abgleich iPhone/MacBook gilt für ein Modell (samt Akkus und
   Wartung) die zuletzt geänderte Fassung. Zählst Du auf beiden Geräten
   Zyklen, vor dem Zählen erst abgleichen.
+
+TELEMETRIE-DIAGRAMME (Reiter "Modelle" > Modell antippen > "Telemetrie")
+- "Telemetriedatei (CSV) laden": Protokoll vom Sender wählen (EdgeTX/
+  OpenTX, Ordner LOGS auf der SD-Karte, Dateiendung .csv). Auf dem
+  iPhone über "Dateien" wählen, z. B. nach Kopieren per iCloud/AirDrop.
+- Danach öffnet sich das Diagramm. Oben die Messwerte antippen, die
+  gezeigt werden sollen (Voreinstellung: Höhe, Steigen, Empfang,
+  Spannungen). Für jeden Messwert gibt es ein Liniendiagramm mit
+  Minimum, Maximum und Durchschnitt.
+- Tippen oder Wischen über ein Diagramm zeigt den Wert an dieser Stelle.
+- Gespeichert wird je Modell (bis 25 Dateien), auch in Sicherung und
+  Dropbox-Abgleich. Lange Flüge werden auf ca. 1200 Punkte geglättet.
+  Unveränderliche und Textspalten werden weggelassen.
+- Mit dem "✕" löschst Du eine Telemetrie wieder.
 
 SICHERUNGS-ERINNERUNG
 Auf der Seite "Flüge" erscheint ein gelber Hinweis, wenn die letzte
@@ -241,7 +255,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.0.1.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.1.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.

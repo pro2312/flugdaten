@@ -608,6 +608,133 @@ function ansichtFluege() {
     <div id="tabelle">${tabelleHtml()}</div>`;
 }
 
+/* ---------- Telemetrie (Liniendiagramm) ---------- */
+const sekText = s => s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+const messwert = v => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)).replace('.', ',');
+const TEL_STANDARD = ['Alt(m)', 'VSpd(m/s)', 'TRSS', 'A3(V)', 'A2(V)'];
+
+/** Liest ein Sender-Protokoll (CSV von EdgeTX/OpenTX). Konstante und nicht numerische Spalten entfallen. */
+function telemetrieEinlesen(text, dateiname) {
+  const zeilen = text.replace(/^﻿/, '').split(/\r?\n/).filter(z => z.trim());
+  if (zeilen.length < 3) throw new Error('Die Datei enthält keine Messwerte.');
+  if (zeilen.length > 120000) throw new Error('Die Datei ist zu groß (mehr als 120000 Zeilen).');
+  const trenner = (zeilen[0].match(/;/g) || []).length > (zeilen[0].match(/,/g) || []).length ? ';' : ',';
+  const kopf = zeilen[0].split(trenner).map(x => x.trim().replace(/^"|"$/g, ''));
+  const iZeit = kopf.indexOf('Time'), iDatum = kopf.indexOf('Date');
+  if (iZeit < 0) throw new Error('Keine Spalte „Time“ gefunden. Das ist keine Telemetrie-Datei aus dem Sender (EdgeTX/OpenTX).');
+  const zeilenWerte = zeilen.slice(1).map(z => z.split(trenner).map(x => x.trim().replace(/^"|"$/g, '')));
+  let versatz = 0, vorher = -1;
+  const zeiten = [], reihen = [];
+  for (const r of zeilenWerte) {
+    const [h, m, s] = (r[iZeit] || '').split(':').map(Number);
+    let t = h * 3600 + m * 60 + s;
+    if (!Number.isFinite(t)) continue;
+    if (t + versatz < vorher - 1) versatz += 86400;     // über Mitternacht
+    t += versatz; vorher = t;
+    zeiten.push(t); reihen.push(r);
+  }
+  if (reihen.length < 3) throw new Error('Die Datei enthält keine gültigen Zeitangaben.');
+  const dauer = zeiten.at(-1) - zeiten[0];
+  const k = Math.max(1, Math.ceil(reihen.length / 1200));     // höchstens ~1200 Punkte je Kurve (Mittelwerte)
+  const kanaele = {};
+  for (let j = 0; j < kopf.length && Object.keys(kanaele).length < 40; j++) {
+    if (j === iZeit || j === iDatum || !kopf[j]) continue;
+    const w = reihen.map(r => Number(r[j]));
+    if (w.filter(Number.isFinite).length < w.length * 0.9) continue;   // z. B. Schalterstellungen als Text
+    const ok = w.map(v => Number.isFinite(v) ? v : 0);
+    const min = Math.min(...ok), max = Math.max(...ok);
+    if (min === max) continue;                                          // unverändert: nichts zu zeigen
+    const punkte = [];
+    for (let i = 0; i < ok.length; i += k) { const teil = ok.slice(i, i + k); punkte.push(Math.round(teil.reduce((a, b) => a + b, 0) / teil.length * 100) / 100); }
+    kanaele[kopf[j]] = { w: punkte, min, max, mittel: Math.round(ok.reduce((a, b) => a + b, 0) / ok.length * 100) / 100 };
+  }
+  if (!Object.keys(kanaele).length) throw new Error('In der Datei gibt es keine veränderlichen Messwerte.');
+  const datum = iDatum >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(reihen[0][iDatum]) ? reihen[0][iDatum] : '';
+  return { id: neueId(), name: dateiname.replace(/\.[^.]+$/, '').slice(0, 80) || 'Telemetrie', datum, start: (reihen[0][iZeit] || '').slice(0, 8), dauer: Math.round(dauer * 10) / 10, kanaele };
+}
+
+function liniendiagramm(name, k, dauer) {
+  const W = 360, H = 170, L = 40, R = 8, T = 10, B = 22, pb = W - L - R, ph = H - T - B, w = k.w;
+  let lo = Math.min(...w), hi = Math.max(...w);
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const rand = (hi - lo) * 0.08; lo -= rand; hi += rand;
+  const x = i => L + (w.length > 1 ? i / (w.length - 1) * pb : 0), y = v => T + ph - (v - lo) / (hi - lo) * ph;
+  const pfad = w.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
+  const hor = [0, 1, 2, 3].map(j => { const v = lo + (hi - lo) * j / 3; return `<line class="dgrid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="dtext" x="${L - 4}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end">${messwert(v)}</text>`; }).join('');
+  const schritt = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find(s => dauer / s <= 6) ?? 3600;
+  let ver = '';
+  for (let t = 0; t <= dauer + 0.01; t += schritt) {
+    const px = L + (dauer > 0 ? t / dauer * pb : 0);
+    ver += `<line class="dgrid" x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${T}" y2="${T + ph}"/><text class="dtext" x="${px.toFixed(1)}" y="${H - 6}" text-anchor="middle">${t >= 120 || schritt >= 60 ? `${Math.floor(t / 60)}:${zwei(t % 60)}` : t + ' s'}</text>`;
+  }
+  return `<svg class="dia" viewBox="0 0 ${W} ${H}" data-k="${esc(name)}" role="img" aria-label="Verlauf ${esc(name)}">${hor}${ver}
+    <path class="dline" d="${pfad}"/><line class="dcur" y1="${T}" y2="${T + ph}" x1="-10" x2="-10"/><circle class="dpunkt" r="3.5" cx="-10" cy="0"/></svg>`;
+}
+
+function telemetrieAnzeigen(modellId, tid) {
+  const m = modellVon(modellId), tel = m?.telemetrie?.find(x => x.id === tid);
+  if (!tel) return;
+  const alle = Object.keys(tel.kanaele);
+  let gewaehlt = TEL_STANDARD.filter(n => tel.kanaele[n]);
+  if (!gewaehlt.length) gewaehlt = alle.slice(0, 3);
+  const b = blatt(tel.name, `<div class="leise" style="margin-bottom:8px">${m ? esc(m.name) + ' · ' : ''}${tel.datum ? esc(datumText(tel.datum)) + ' ' : ''}${esc(tel.start)} Uhr · Dauer ${sekText(tel.dauer)}</div>
+    <div id="tKanaele">${alle.map(n => `<label class="akkuchip"><input type="checkbox" class="tkanal" value="${esc(n)}" ${gewaehlt.includes(n) ? 'checked' : ''}><span>${esc(n)}</span></label>`).join('')}</div>
+    <div id="tDiagramme"></div>
+    <p class="leise">Tippe oder wische über ein Diagramm, um den Wert an dieser Stelle zu sehen. Die Linien sind bei langen Flügen geglättet, Minimum und Maximum stammen aus den Rohdaten.</p>`);
+  const zeichnen = () => {
+    const sel = [...b.el.querySelectorAll('.tkanal:checked')].map(x => x.value);
+    $('#tDiagramme').innerHTML = sel.length ? sel.map(n => {
+      const k = tel.kanaele[n];
+      return `<div class="karte"><strong>${esc(n)}</strong>
+        <div class="leise" style="margin:2px 0 6px">Min ${messwert(k.min)} · Max ${messwert(k.max)} · Ø ${messwert(k.mittel)}</div>
+        ${liniendiagramm(n, k, tel.dauer)}<div class="leise tlese" data-k="${esc(n)}">&nbsp;</div></div>`;
+    }).join('') : '<p class="leer">Wähle oben mindestens einen Messwert.</p>';
+  };
+  const lesen = e => {
+    const svg = e.target.closest?.('svg.dia');
+    if (!svg) return;
+    const k = tel.kanaele[svg.dataset.k], r = svg.getBoundingClientRect(), W = 360, L = 40, R = 8;
+    const px = (e.clientX - r.left) / r.width * W;
+    const i = Math.max(0, Math.min(k.w.length - 1, Math.round((px - L) / (W - L - R) * (k.w.length - 1))));
+    const v = k.w[i], lo = Math.min(...k.w), hi = Math.max(...k.w), rand = ((hi === lo ? 2 : hi - lo)) * 0.08, a = (hi === lo ? lo - 1 : lo) - rand, c = (hi === lo ? hi + 1 : hi) + rand;
+    const cx = L + (k.w.length > 1 ? i / (k.w.length - 1) * (W - L - R) : 0), cy = 10 + 138 - (v - a) / (c - a) * 138;
+    svg.querySelector('.dcur').setAttribute('x1', cx); svg.querySelector('.dcur').setAttribute('x2', cx);
+    svg.querySelector('.dpunkt').setAttribute('cx', cx); svg.querySelector('.dpunkt').setAttribute('cy', cy);
+    const t = k.w.length > 1 ? i / (k.w.length - 1) * tel.dauer : 0;
+    svg.parentElement.querySelector('.tlese').textContent = `${Math.floor(t / 60)}:${zwei(Math.floor(t % 60))} min  →  ${messwert(v)}`;
+  };
+  b.el.addEventListener('change', e => { if (e.target.classList.contains('tkanal')) zeichnen(); });
+  b.el.addEventListener('pointerdown', lesen);
+  b.el.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'touch') lesen(e); });
+  zeichnen();
+  return b;
+}
+
+function telemetrieHtml(m) {
+  const liste = [...(m.telemetrie || [])].sort((a, b) => `${b.datum}${b.start}`.localeCompare(`${a.datum}${a.start}`));
+  return `<h2>Telemetrie</h2><div class="karte">
+    ${liste.length ? '' : '<p class="leise" style="margin-top:0">Lade ein Protokoll vom Sender (CSV, bei EdgeTX/OpenTX im Ordner „LOGS“), um Höhe, Steigen, Spannungen und Empfang als Liniendiagramm zu sehen.</p>'}
+    ${liste.map(t => `<div class="ortzeile" style="margin:0 0 10px"><span><strong>${esc(t.name)}</strong><br><small class="leise">${t.datum ? esc(datumText(t.datum)) + ' ' : ''}${esc(t.start)} · ${sekText(t.dauer)}</small></span>
+      <span style="display:flex;gap:6px"><button type="button" class="knopf" data-tz="${esc(t.id)}">Diagramm</button><button type="button" class="knopf gefahr" data-tzweg="${esc(t.id)}" aria-label="Telemetrie löschen">✕</button></span></div>`).join('')}
+    <label class="knopf zweit breit dateiknopf" for="telemetrie">Telemetriedatei (CSV) laden</label></div>`;
+}
+async function telemetrieLaden(datei) {
+  const id = S.telemetrieModell, m = modellVon(id);
+  try {
+    if (!m) throw new Error('Das Modell wurde nicht gefunden.');
+    if (datei.size > 15 * 1048576) throw new Error('Die Datei ist zu groß (über 15 MB).');
+    const eintrag = telemetrieEinlesen(await datei.text(), datei.name);
+    const vorhanden = m.telemetrie || [];
+    if (vorhanden.some(t => t.datum === eintrag.datum && t.start === eintrag.start && t.dauer === eintrag.dauer)) throw new Error('Diese Datei ist bei diesem Modell schon geladen.');
+    if (vorhanden.length >= 25) throw new Error('Pro Modell sind höchstens 25 Telemetrie-Dateien möglich. Bitte lösche zuerst alte.');
+    await speichern('modelle', { ...m, telemetrie: [...vorhanden, eintrag] });
+    document.querySelectorAll('.blatt').forEach(e => e.remove());
+    render();
+    modellDetail(id);
+    telemetrieAnzeigen(id, eintrag.id);
+  } catch (e) { await frage(e.message || 'Die Datei konnte nicht gelesen werden.', 'OK', false); }
+}
+
 /* ---------- Wartung und Akkus ---------- */
 function wartungStand(m, fluege) {
   const log = [...(m.wartung || [])].sort((a, b) => b.datum.localeCompare(a.datum));
@@ -855,7 +982,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.0.1<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.1<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -1077,6 +1204,7 @@ function modellFormular(id, danach) {
 function modellDetail(id) {
   const m = modellVon(id);
   if (!m) return;
+  S.telemetrieModell = id;
   const eigene = S.fluege.filter(f => f.modellId === id).sort(neuesteZuerst);
   const s = modellWind(m);
   const zeile = (k, v) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`;
@@ -1086,7 +1214,7 @@ function modellDetail(id) {
     <div class="karte"><table>${zeile('Kategorie', m.kategorie)}${zeile('Spannweite / Rotor-Ø', zahlText(m.spannweite, 'cm'))}${zeile('Länge', zahlText(m.laenge, 'cm'))}
     ${zeile('Gewicht', zahlText(m.gewicht, 'g'))}${zeile('Max. Wind', zahlText(m.maxWind, 'km/h'))}${zeile('Flüge', eigene.length)}${zeile('Flugzeit gesamt', dauerText(summe(eigene)))}</table>
     ${m.notiz ? `<p style="white-space:pre-wrap">${esc(m.notiz)}</p>` : ''}</div>
-    ${auswertungHtml(eigene)}${wartungHtml(m, eigene)}${akkuHtml(m)}
+    ${auswertungHtml(eigene)}${wartungHtml(m, eigene)}${akkuHtml(m)}${telemetrieHtml(m)}
     <button type="button" class="knopf breit" id="aendern">Bearbeiten</button>
     <button type="button" class="knopf gefahr breit" id="weg">Modell löschen</button>
     ${eigene.length ? `<h2>Letzte Flüge</h2><div class="liste">${eigene.slice(0, 10).map(f => `<div class="zeile"><span class="mitte"><strong>${esc(datumText(f.datum))}</strong><small>${esc(pilotVon(f.pilotId)?.name ?? '')}</small></span><span class="rechts">${esc(f.von)}–${esc(f.bis)}<small>${dauerText(flugMinuten(f))}</small></span></div>`).join('')}</div>` : ''}`);
@@ -1119,6 +1247,11 @@ function modellDetail(id) {
     const a = (m.akkus || []).find(a => a.id === k.dataset.akkuweg);
     if (!await frage(`Akku „${a?.name}“ löschen?`, 'Löschen')) return;
     await aendere(x => ({ ...x, akkus: x.akkus.filter(a => a.id !== k.dataset.akkuweg) }));
+  });
+  b.el.querySelectorAll('[data-tz]').forEach(k => k.onclick = () => telemetrieAnzeigen(id, k.dataset.tz));
+  b.el.querySelectorAll('[data-tzweg]').forEach(k => k.onclick = async () => {
+    if (!await frage('Diese Telemetrie-Daten löschen?', 'Löschen')) return;
+    await aendere(x => ({ ...x, telemetrie: (x.telemetrie || []).filter(t => t.id !== k.dataset.tzweg) }));
   });
   b.q('#akkuNeu').onclick = () => {
     const w = blatt('Akku hinzufügen', `<label>Name (z. B. „4S 5000 Nr. 1“)<input name="name" autocomplete="off"></label>
@@ -1304,7 +1437,18 @@ function wartungUndAkkus(m) {
     .map(w => ({ datum: w.datum, notiz: typeof w.notiz === 'string' ? w.notiz : '' }));
   const akkus = (Array.isArray(m.akkus) ? m.akkus : []).filter(a => typeof a?.id === 'string' && a.id && typeof a.name === 'string' && a.name)
     .map(a => ({ id: a.id, name: a.name, zyklen: Math.max(0, Math.round(zahl(a.zyklen) ?? 0)), max: zahl(a.max) }));
-  return { ...(wartung.length ? { wartung } : {}), ...(akkus.length ? { akkus } : {}) };
+  const tel = (Array.isArray(m.telemetrie) ? m.telemetrie : []).slice(0, 25).map(t => {
+    if (typeof t?.id !== 'string' || !t.id || !t.kanaele || typeof t.kanaele !== 'object') return null;
+    const kanaele = {};
+    for (const [n, k] of Object.entries(t.kanaele).slice(0, 60)) {
+      if (!Array.isArray(k?.w) || k.w.length < 2 || k.w.length > 3000 || !k.w.every(v => typeof v === 'number' && Number.isFinite(v))) continue;
+      kanaele[n.slice(0, 60)] = { w: k.w, min: zahl(k.min) ?? Math.min(...k.w), max: zahl(k.max) ?? Math.max(...k.w), mittel: zahl(k.mittel) ?? 0 };
+    }
+    if (!Object.keys(kanaele).length) return null;
+    return { id: t.id, name: typeof t.name === 'string' ? t.name.slice(0, 80) : 'Telemetrie', datum: /^\d{4}-\d{2}-\d{2}$/.test(t.datum) ? t.datum : '',
+      start: typeof t.start === 'string' ? t.start.slice(0, 8) : '', dauer: zahl(t.dauer) ?? 0, kanaele };
+  }).filter(Boolean);
+  return { ...(wartung.length ? { wartung } : {}), ...(akkus.length ? { akkus } : {}), ...(tel.length ? { telemetrie: tel } : {}) };
 }
 function sicherungPruefen(d) {
   const ungueltig = () => { throw new Error('Das ist keine gültige Sicherung von FlugDatenErfassung.'); };
@@ -1343,7 +1487,7 @@ function sicherungPruefen(d) {
 /* ---------- Zusammenführen ---------- */
 /** Inhalt eines Eintrags zum Vergleichen: ohne Änderungszeit und leere Felder, Schlüssel sortiert. */
 function inhalt(o) {
-  const ohneLeer = v => v && typeof v === 'object'
+  const ohneLeer = v => Array.isArray(v) ? v.map(ohneLeer) : v && typeof v === 'object'
     ? Object.fromEntries(Object.keys(v).sort().filter(k => k !== 'geaendert' && v[k] != null && v[k] !== '' && !(Array.isArray(v[k]) && !v[k].length)).map(k => [k, ohneLeer(v[k])]))
     : v;
   return JSON.stringify(ohneLeer(o));
@@ -1708,6 +1852,7 @@ document.addEventListener('change', e => {
   else if (e.target.id === 'jahr') { S.jahr = e.target.value; S.anzahl = SEITE; render(); }
   else if (e.target.id === 'windModell') { S.windModell = e.target.value; render(); }
   else if (e.target.id === 'einlesen' && e.target.files[0]) { sicherungEinlesen(e.target.files[0]); e.target.value = ''; }
+  else if (e.target.id === 'telemetrie' && e.target.files[0]) { telemetrieLaden(e.target.files[0]); e.target.value = ''; }
   else if (e.target.id === 'mischen' && e.target.files[0]) { sicherungMischen(e.target.files[0]); e.target.value = ''; }
 });
 
