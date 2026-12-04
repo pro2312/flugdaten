@@ -855,7 +855,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.0<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.0.1<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -1543,8 +1543,8 @@ async function dbHolen(token) {
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': JSON.stringify({ path: DB_PFAD }) }, body: '' });
   if (r.status === 409) { const t = await r.text(); if (t.includes('not_found')) return null; throw new Error('Dropbox: Datei nicht lesbar. ' + t.slice(0, 160)); }
   if (!r.ok) throw await dbFehler(r);
-  const rev = JSON.parse(r.headers.get('dropbox-api-result') || '{}').rev;
-  return { rev, text: await r.text() };
+  const meta = JSON.parse(r.headers.get('dropbox-api-result') || '{}');
+  return { rev: meta.rev, meta, text: await r.text() };
 }
 /** false bei Konflikt (inzwischen von einem anderen Gerät geändert). */
 async function dbSenden(token, text, rev) {
@@ -1558,6 +1558,37 @@ async function dbSenden(token, text, rev) {
 function syncStatusZeigen() {
   const e = $('#syncStatus');
   if (e) e.textContent = S.sync?.text ?? '';
+  const p = $('#dbPruefung');
+  if (p) p.textContent = S.dbPruefung ?? '';
+}
+/** Liest die Dropbox-Datei nur zum Ansehen und vergleicht sie mit diesem Gerät. Ändert nichts. */
+async function dropboxPruefen() {
+  if (!S.config.dropbox || S.pruefLaeuft) return;
+  S.pruefLaeuft = true; S.dbPruefung = 'Dropbox wird geprüft …'; syncStatusZeigen();
+  try {
+    if (navigator.onLine === false) throw new Error('Kein Internet.');
+    const fern = await dbHolen(await dbZugriff());
+    if (!fern) { S.dbPruefung = 'In Dropbox liegt noch keine Datei. Tippe „Jetzt abgleichen“, um sie anzulegen.'; return; }
+    let d;
+    try { d = sicherungPruefen(JSON.parse(fern.text)); } catch { throw new Error('Die Datei in Dropbox ist beschädigt.'); }
+    const zeit = fern.meta.server_modified ? new Date(fern.meta.server_modified) : null;
+    const kb = fern.meta.size ?? fern.text.length;
+    const zeilen = [`In Dropbox: ${d.fluege.length} Flüge, ${d.modelle.length} Modelle, ${d.pilots.length} Piloten`,
+      `Datei: ${kb >= 1048576 ? (kb / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(kb / 1024)) + ' KB'}${zeit ? `, zuletzt geändert ${datumText(tagText(zeit))} ${uhrText(zeit)} Uhr` : ''}`,
+      `Dieses Gerät: ${S.fluege.length} Flüge, ${S.modelle.length} Modelle, ${S.pilots.length} Piloten`];
+    const unterschiede = [];
+    for (const [n, titel] of [['fluege', 'Flüge'], ['modelle', 'Modelle'], ['pilots', 'Piloten']]) {
+      const dort = new Map(d[n].map(x => [x.id, x])), hier = new Map(S[n].map(x => [x.id, x]));
+      const nurHier = [...hier.keys()].filter(id => !dort.has(id)).length, nurDort = [...dort.keys()].filter(id => !hier.has(id)).length;
+      const anders = [...hier.keys()].filter(id => dort.has(id) && inhalt(hier.get(id)) !== inhalt(dort.get(id))).length;
+      const teile = [nurHier && `${nurHier} nur hier`, nurDort && `${nurDort} nur in Dropbox`, anders && `${anders} verschieden`].filter(Boolean);
+      if (teile.length) unterschiede.push(`${titel}: ${teile.join(', ')}`);
+    }
+    zeilen.push(unterschiede.length ? `⚠️ Unterschiede:\n${unterschiede.join('\n')}\nTippe „Jetzt abgleichen“, um beides zusammenzuführen.` : '✅ Dieses Gerät und Dropbox haben genau dieselben Daten.');
+    S.dbPruefung = zeilen.join('\n');
+  } catch (e) {
+    S.dbPruefung = `Prüfung nicht möglich: ${e instanceof TypeError ? 'keine Verbindung zu Dropbox (Internet?)' : e.message || 'Fehler'}`;
+  } finally { S.pruefLaeuft = false; syncStatusZeigen(); }
 }
 async function dropboxAbgleich() {
   if (!S.config.dropbox || S.syncLaeuft) return;
@@ -1633,7 +1664,9 @@ function dropboxKarte() {
   if (d) return `<h2>Dropbox-Abgleich</h2><div class="karte"><strong>✅ Mit Dropbox verbunden</strong>
     <p class="leise" style="margin:4px 0 10px" id="syncStatus">${esc(S.sync?.text ?? '')}</p>
     <p class="leise" style="margin:0 0 10px">Änderungen werden automatisch abgeglichen, beim Öffnen der App und kurz nach jeder Eingabe.</p>
-    <div class="knopfreihe"><button type="button" class="knopf" data-akt="dbjetzt">Jetzt abgleichen</button><button type="button" class="knopf gefahr" data-akt="dbtrennen">Trennen</button></div></div>`;
+    <div class="knopfreihe"><button type="button" class="knopf" data-akt="dbjetzt">Jetzt abgleichen</button><button type="button" class="knopf zweit" data-akt="dbpruefen">Dropbox prüfen</button></div>
+    <p class="leise" id="dbPruefung" style="white-space:pre-line;margin:10px 0 0">${esc(S.dbPruefung ?? '')}</p>
+    <button type="button" class="knopf gefahr breit" data-akt="dbtrennen">Trennen</button></div>`;
   return `<h2>Dropbox-Abgleich</h2><div class="karte"><p style="margin-top:0">Gleicht iPhone und MacBook automatisch über Dein Dropbox-Konto ab. Einrichtung siehe Anleitung („Dropbox-Abgleich“).</p>
     <label>App key aus der Dropbox-App<input id="dbKey" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(w?.key ?? '')}"></label>
     <button type="button" class="knopf ${w ? 'zweit ' : ''}breit" data-akt="dbverbinden" style="margin-top:0">${w ? 'Von vorn beginnen (neuer Code)' : '1. Weiter zu Dropbox'}</button>
@@ -1656,7 +1689,7 @@ document.addEventListener('click', e => {
   else if (d.akt) ({
     neuerflug: () => flugFormular(), neuesmodell: () => modellFormular(), neuerpilot: () => pilotFormular(),
     gps: gpsOrt, ortsuche: ortSuche, ortname: ortUmbenennen, windneu: () => windLaden(true), csv: csvExport, sichern: sicherungExportieren,
-    dbverbinden: dropboxVerbinden, dbcode: dropboxCode, dbjetzt: dropboxAbgleich, dbtrennen: dropboxTrennen, platzsetzen: platzSetzen, platzradius: platzRadius, platzweg: platzEntfernen, drucken: drucken, timerstart: timerStarten, timerstop: timerStoppen, timerweg: timerVerwerfen,
+    dbverbinden: dropboxVerbinden, dbcode: dropboxCode, dbjetzt: dropboxAbgleich, dbpruefen: dropboxPruefen, dbtrennen: dropboxTrennen, platzsetzen: platzSetzen, platzradius: platzRadius, platzweg: platzEntfernen, drucken: drucken, timerstart: timerStarten, timerstop: timerStoppen, timerweg: timerVerwerfen,
     mehrzeigen: () => { S.anzahl += SEITE; $('#tabelle').innerHTML = tabelleHtml(); }
   })[d.akt]?.();
 });

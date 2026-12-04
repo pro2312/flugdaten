@@ -1,4 +1,4 @@
-FlugDatenErfassung 2.0 - Anleitung
+FlugDatenErfassung 2.0.1 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -187,6 +187,9 @@ Gut zu wissen:
 - Ohne Internet arbeitet die App normal weiter. Der Abgleich holt sich
   das nach, sobald wieder Internet da ist (App neu öffnen oder "Jetzt
   abgleichen").
+- "Dropbox prüfen" zeigt, was in der Dropbox-Datei steckt (Anzahl Flüge,
+  Modelle, Piloten, Dateigröße, letzte Änderung) und ob dieses Gerät
+  dieselben Daten hat. Die Prüfung ändert nichts.
 - Das Zugangsmerkmal steht nur auf dem Gerät und wird nicht in
   Sicherungsdateien geschrieben. "Trennen" beendet die Verbindung, die
   Daten bleiben auf dem Gerät und in Dropbox.
@@ -238,7 +241,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.0.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.0.1.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.
