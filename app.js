@@ -577,13 +577,15 @@ function tabellenFluege() {
   }).sort(neuesteZuerst);
 }
 
+const flugTelemetrie = f => !!(f.telemetrieId && modellVon(f.modellId)?.telemetrie?.some(t => t.id === f.telemetrieId));
+
 function tabelleHtml() {
   const liste = tabellenFluege(), alle = tabellenJahr() === 'alle';
   if (!liste.length) return '<p class="leer">Keine passenden Flüge.</p>';
   const zeilen = liste.slice(0, S.anzahl).map(f => {
     const wind = bewerte(f.wind, f.wind?.limit);
     const regel = pruefeRegel(f.datum, f.von, f.bis, f.ort).verstoss;
-    const zeichen = (regel ? `<span title="${esc(regel)}">⛔</span>` : '') + (warnt(wind) ? '<span title="Windlimit überschritten">⚠️</span>' : '');
+    const zeichen = (regel ? `<span title="${esc(regel)}">⛔</span>` : '') + (warnt(wind) ? '<span title="Windlimit überschritten">⚠️</span>' : '') + (flugTelemetrie(f) ? '<span title="Telemetrie vorhanden">📈</span>' : '');
     return `<tr data-flug="${esc(f.id)}" tabindex="0"><td>${esc(f.datum.slice(8, 10))}.${esc(f.datum.slice(5, 7))}.${alle ? esc(f.datum.slice(2, 4)) : ''}${zeichen ? `<div>${zeichen}</div>` : ''}</td>
       <td>${esc(pilotVon(f.pilotId)?.name ?? '?')}</td><td>${esc(modellVon(f.modellId)?.name ?? '?')}${f.ort?.name ? `<small>${esc(f.ort.name)}</small>` : ''}</td>
       <td>${esc(f.von)}<br>${esc(f.bis)}</td><td>${flugMinuten(f)}</td></tr>`;
@@ -610,7 +612,7 @@ function ansichtFluege() {
 
 /* ---------- Telemetrie (Liniendiagramm) ---------- */
 const sekText = s => s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
-const messwert = v => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)).replace('.', ',');
+const messwert = v => v === 0 ? '0' : (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)).replace('.', ',');
 const TEL_STANDARD = ['Alt(m)', 'VSpd(m/s)', 'TRSS', 'A3(V)', 'A2(V)'];
 
 /** Liest ein Sender-Protokoll (CSV von EdgeTX/OpenTX). Konstante und nicht numerische Spalten entfallen. */
@@ -635,7 +637,7 @@ function telemetrieEinlesen(text, dateiname) {
   }
   if (reihen.length < 3) throw new Error('Die Datei enthält keine gültigen Zeitangaben.');
   const dauer = zeiten.at(-1) - zeiten[0];
-  const k = Math.max(1, Math.ceil(reihen.length / 1200));     // höchstens ~1200 Punkte je Kurve (Mittelwerte)
+  const k = Math.max(1, Math.ceil(reihen.length / 2000));     // höchstens ~2000 Punkte je Kurve (Mittelwerte)
   const kanaele = {};
   for (let j = 0; j < kopf.length && Object.keys(kanaele).length < 40; j++) {
     if (j === iZeit || j === iDatum || !kopf[j]) continue;
@@ -653,59 +655,169 @@ function telemetrieEinlesen(text, dateiname) {
   return { id: neueId(), name: dateiname.replace(/\.[^.]+$/, '').slice(0, 80) || 'Telemetrie', datum, start: (reihen[0][iZeit] || '').slice(0, 8), dauer: Math.round(dauer * 10) / 10, kanaele };
 }
 
-function liniendiagramm(name, k, dauer) {
-  const W = 360, H = 170, L = 40, R = 8, T = 10, B = 22, pb = W - L - R, ph = H - T - B, w = k.w;
-  let lo = Math.min(...w), hi = Math.max(...w);
-  if (lo === hi) { lo -= 1; hi += 1; }
-  const rand = (hi - lo) * 0.08; lo -= rand; hi += rand;
-  const x = i => L + (w.length > 1 ? i / (w.length - 1) * pb : 0), y = v => T + ph - (v - lo) / (hi - lo) * ph;
-  const pfad = w.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
-  const hor = [0, 1, 2, 3].map(j => { const v = lo + (hi - lo) * j / 3; return `<line class="dgrid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="dtext" x="${L - 4}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end">${messwert(v)}</text>`; }).join('');
-  const schritt = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find(s => dauer / s <= 6) ?? 3600;
-  let ver = '';
-  for (let t = 0; t <= dauer + 0.01; t += schritt) {
-    const px = L + (dauer > 0 ? t / dauer * pb : 0);
-    ver += `<line class="dgrid" x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${T}" y2="${T + ph}"/><text class="dtext" x="${px.toFixed(1)}" y="${H - 6}" text-anchor="middle">${t >= 120 || schritt >= 60 ? `${Math.floor(t / 60)}:${zwei(t % 60)}` : t + ' s'}</text>`;
-  }
-  return `<svg class="dia" viewBox="0 0 ${W} ${H}" data-k="${esc(name)}" role="img" aria-label="Verlauf ${esc(name)}">${hor}${ver}
-    <path class="dline" d="${pfad}"/><line class="dcur" y1="${T}" y2="${T + ph}" x1="-10" x2="-10"/><circle class="dpunkt" r="3.5" cx="-10" cy="0"/></svg>`;
+/** Wertebereich eines Diagramms: die 0 ist immer enthalten. */
+function diaBereich(w) {
+  let lo = Math.min(0, ...w), hi = Math.max(0, ...w);
+  if (lo === hi) hi = lo + 1;
+  const rand = (hi - lo) * 0.06;
+  return [lo < 0 ? lo - rand : 0, hi > 0 ? hi + rand : 0];
 }
 
+/** Kennzahlen aus den Rohwerten (Minimum/Maximum), nur für vorhandene Messwerte. */
+const KENNZAHLEN = [
+  ['Alt(m)', 'max', 'Max. Höhe', 'm'], ['VSpd(m/s)', 'max', 'Bestes Steigen', 'm/s'], ['VSpd(m/s)', 'min', 'Stärkstes Sinken', 'm/s'],
+  ['A3(V)', 'min', 'Spannung A3 min.', 'V'], ['A3(V)', 'max', 'Spannung A3 max.', 'V'], ['A2(V)', 'min', 'Spannung A2 min.', 'V'],
+  ['RxBt(V)', 'min', 'Empfängerakku min.', 'V'], ['Curr(A)', 'max', 'Max. Strom', 'A'], ['Capa(mAh)', 'max', 'Verbrauch', 'mAh'],
+  ['TRSS', 'min', 'Empfang (TRSS) min.', ''], ['RSSI(dB)', 'min', 'Empfang (RSSI) min.', 'dB'], ['TxBat(V)', 'min', 'Senderakku min.', 'V']
+];
+function telKennzahlen(tel) {
+  const wert = (n, art) => {
+    const k = tel.kanaele[n];
+    if (art !== 'min' || !n.includes('(V)')) return k[art];
+    const echt = k.w.filter(v => v > 0.5);          // 0 V = Sensor aus/kein Signal, nicht der echte Tiefstwert
+    return echt.length ? Math.min(...echt) : k.min;
+  };
+  const liste = KENNZAHLEN.filter(([n]) => tel.kanaele[n]).map(([n, art, titel, einheit]) => ({ titel, text: `${messwert(wert(n, art))}${einheit ? ' ' + einheit : ''}` }));
+  return [{ titel: 'Telemetrie-Dauer', text: sekText(tel.dauer) }, ...liste];
+}
+const telKurz = tel => telKennzahlen(tel).slice(1, 4).map(k => `${k.titel} ${k.text}`).join(' · ');
+const kennzahlenHtml = tel => `<div class="kennzahlen">${telKennzahlen(tel).map(k => `<div><small>${esc(k.titel)}</small><strong>${esc(k.text)}</strong></div>`).join('')}</div>`;
+const telFlug = tid => S.fluege.find(f => f.telemetrieId === tid);
+const telText = t => `${t.datum ? datumText(t.datum) + ' ' : ''}${t.start.slice(0, 5)} · ${sekText(t.dauer)}`;
+
+/** Passenden Flug zur Telemetrie suchen: gleicher Tag, Start innerhalb von Von/Bis (±15 min). */
+function telPassenderFlug(m, tel) {
+  if (!tel.datum || !tel.start) return null;
+  const s = minuten(tel.start.slice(0, 5));
+  const kand = S.fluege.filter(f => f.modellId === m.id && f.datum === tel.datum && !f.telemetrieId && s >= minuten(f.von) - 15 && s <= minuten(f.bis || f.von) + 15);
+  return kand.sort((a, b) => Math.abs(minuten(a.von) - s) - Math.abs(minuten(b.von) - s))[0] || null;
+}
+
+const TEL_REIHE = ['TRSS', 'VSpd(m/s)', 'Alt(m)', 'A2(V)', 'A3(V)'];
+const TEL_FARBEN = { 'TRSS': '#8e8e93', 'VSpd(m/s)': 'var(--text)', 'Alt(m)': '#0a6cff', 'A2(V)': '#d92d20', 'A3(V)': '#ff8b8b' };
+const TEL_ZUSATZ = ['#16a34a', '#f59e0b', '#9333ea', '#0891b2', '#be185d', '#65a30d', '#ea580c', '#4f46e5'];
+const telName = n => n.replace(/\((.*)\)$/, ' ($1)');
+
+/** Ein Diagramm für alle gewählten Messwerte: gemeinsame Zeitachse, jede Linie mit eigener Skala. */
 function telemetrieAnzeigen(modellId, tid) {
   const m = modellVon(modellId), tel = m?.telemetrie?.find(x => x.id === tid);
   if (!tel) return;
   const alle = Object.keys(tel.kanaele);
-  let gewaehlt = TEL_STANDARD.filter(n => tel.kanaele[n]);
-  if (!gewaehlt.length) gewaehlt = alle.slice(0, 3);
-  const b = blatt(tel.name, `<div class="leise" style="margin-bottom:8px">${m ? esc(m.name) + ' · ' : ''}${tel.datum ? esc(datumText(tel.datum)) + ' ' : ''}${esc(tel.start)} Uhr · Dauer ${sekText(tel.dauer)}</div>
-    <div id="tKanaele">${alle.map(n => `<label class="akkuchip"><input type="checkbox" class="tkanal" value="${esc(n)}" ${gewaehlt.includes(n) ? 'checked' : ''}><span>${esc(n)}</span></label>`).join('')}</div>
-    <div id="tDiagramme"></div>
-    <p class="leise">Tippe oder wische über ein Diagramm, um den Wert an dieser Stelle zu sehen. Die Linien sind bei langen Flügen geglättet, Minimum und Maximum stammen aus den Rohdaten.</p>`);
-  const zeichnen = () => {
-    const sel = [...b.el.querySelectorAll('.tkanal:checked')].map(x => x.value);
-    $('#tDiagramme').innerHTML = sel.length ? sel.map(n => {
-      const k = tel.kanaele[n];
-      return `<div class="karte"><strong>${esc(n)}</strong>
-        <div class="leise" style="margin:2px 0 6px">Min ${messwert(k.min)} · Max ${messwert(k.max)} · Ø ${messwert(k.mittel)}</div>
-        ${liniendiagramm(n, k, tel.dauer)}<div class="leise tlese" data-k="${esc(n)}">&nbsp;</div></div>`;
-    }).join('') : '<p class="leer">Wähle oben mindestens einen Messwert.</p>';
+  const haupt = TEL_REIHE.filter(n => tel.kanaele[n]), weitere = alle.filter(n => !haupt.includes(n));
+  const farbe = n => TEL_FARBEN[n] || TEL_ZUSATZ[weitere.indexOf(n) % TEL_ZUSATZ.length];
+  const chip = n => `<label class="akkuchip"><input type="checkbox" class="tkanal" value="${esc(n)}" ${haupt.includes(n) ? 'checked' : ''}><span><i class="swatch" style="background:${farbe(n)}"></i>${esc(telName(n))}</span></label>`;
+  const fl = telFlug(tel.id);
+  const b = blatt(tel.name, `<div class="leise" style="margin-bottom:8px">${m ? esc(m.name) + ' · ' : ''}${tel.datum ? esc(datumText(tel.datum)) + ' ' : ''}${esc(tel.start)} Uhr · Dauer ${sekText(tel.dauer)}${fl ? ` · Flug ${esc(fl.von)}–${esc(fl.bis)}` : ''}</div>
+    ${kennzahlenHtml(tel)}
+    <div id="tKanaele">${haupt.map(chip).join('')}</div>
+    ${weitere.length ? `<details class="weitere"><summary>Weitere Messwerte (${weitere.length})</summary>${weitere.map(chip).join('')}</details>` : ''}
+    <div class="karte">
+      <div class="tleiste"><label class="tachse">Skala links: <select id="tAchse"></select></label>
+        <span><button type="button" class="knopf zweit" id="tMinus" aria-label="Herauszoomen">−</button> <button type="button" class="knopf zweit" id="tPlus" aria-label="Hineinzoomen">+</button> <button type="button" class="knopf zweit" id="tAlles">Alles</button></span></div>
+      <div id="tSvg"><svg class="dia" id="tDia" viewBox="0 0 360 300" role="img" aria-label="Telemetrie-Verlauf"><defs><clipPath id="tclip"><rect x="44" y="10" width="308" height="266"/></clipPath></defs><g id="tGitter"></g><g clip-path="url(#tclip)" id="tLinien"></g><g id="tCur"></g></svg></div>
+      <p id="tLeer" class="leer" hidden>Wähle oben mindestens einen Messwert.</p>
+      <div class="tleiste"><button type="button" class="knopf zweit" id="tZurueck" aria-label="Voriger Wert">‹</button><div id="tLese" class="tlese"></div><button type="button" class="knopf zweit" id="tVor" aria-label="Nächster Wert">›</button></div>
+    </div>
+    <p class="leise">Antippen zeigt die Werte an dieser Stelle (‹ › springen Wert für Wert). Zoomen: zwei Finger auseinanderziehen, am Mac Trackpad spreizen oder Strg + Mausrad, oder die Knöpfe + und −. Im Zoom mit dem Finger verschieben. Jede Linie hat ihre eigene Skala (Zahlen links gelten für die gewählte Linie). Bei langen Flügen sind die Linien geglättet, Minimum und Maximum oben stammen aus den Rohdaten.</p>`);
+
+  const n = tel.kanaele[alle[0]].w.length, W = 360, H = 300, L = 44, R = 8, T = 10, B = 24, pb = W - L - R, ph = H - T - B;
+  const minSpan = Math.max(6 / Math.max(n - 1, 1), 0.002);
+  const bereich = {}, rng = k => bereich[k] ??= diaBereich(tel.kanaele[k].w);
+  let v0 = 0, v1 = 1, cur = null, achse = haupt.includes('Alt(m)') ? 'Alt(m)' : haupt[0] || alle[0];
+  const gewaehlt = () => [...b.el.querySelectorAll('.tkanal:checked')].map(x => x.value);
+  const xT = f => L + (f - v0) / (v1 - v0) * pb;
+  const yW = (k, v) => { const [lo, hi] = rng(k); return T + ph - (v - lo) / (hi - lo) * ph; };
+  const fmtT = (t, fein) => fein ? `${t.toFixed(1).replace('.', ',')} s` : t < 60 ? `${Math.round(t)} s` : `${Math.floor(t / 60)}:${zwei(Math.round(t % 60))}`;
+
+  function zeichnen() {
+    const namen = gewaehlt();
+    if (!namen.includes(achse)) achse = namen[0];
+    $('#tAchse').innerHTML = namen.map(k => `<option value="${esc(k)}" ${k === achse ? 'selected' : ''}>${esc(telName(k))}</option>`).join('');
+    $('#tLeer').hidden = !!namen.length; $('#tDia').style.display = namen.length ? '' : 'none';
+    if (!namen.length) { cursorZeigen(); return; }
+    const [lo, hi] = rng(achse);
+    let gitter = [0, 1, 2, 3].map(j => lo + (hi - lo) * j / 3);
+    if (lo < 0 && hi > 0) gitter = gitter.filter(v => Math.abs(v) > (hi - lo) * 0.12).concat(0);
+    const hor = gitter.map(v => `<line class="${v === 0 ? 'dnull' : 'dgrid'}" x1="${L}" x2="${W - R}" y1="${yW(achse, v).toFixed(1)}" y2="${yW(achse, v).toFixed(1)}"/><text class="dtext" style="fill:${farbe(achse)};${v === 0 ? 'font-weight:700' : ''}" x="${L - 4}" y="${(yW(achse, v) + 3).toFixed(1)}" text-anchor="end">${messwert(v)}</text>`).join('');
+    const spanS = (v1 - v0) * tel.dauer, t0 = v0 * tel.dauer, fein = spanS < 12;
+    const schritt = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find(s => spanS / s <= 6) ?? 3600;
+    let ver = '';
+    for (let t = Math.ceil(t0 / schritt - 1e-9) * schritt; t <= t0 + spanS + 1e-9; t += schritt) {
+      const px = xT(t / tel.dauer).toFixed(1);
+      ver += `<line class="dgrid" x1="${px}" x2="${px}" y1="${T}" y2="${T + ph}"/><text class="dtext" x="${px}" y="${H - 7}" text-anchor="middle">${fmtT(t, fein && schritt < 5)}</text>`;
+    }
+    const linien = namen.map(k => {
+      const w = tel.kanaele[k].w, a = Math.max(0, Math.floor(v0 * (w.length - 1)) - 1), z = Math.min(w.length - 1, Math.ceil(v1 * (w.length - 1)) + 1);
+      const st = Math.max(1, Math.ceil((z - a) / 800)); let d = '';
+      for (let i = a; i <= z; i += st) d += `${d ? 'L' : 'M'}${xT(i / (w.length - 1)).toFixed(1)} ${yW(k, w[i]).toFixed(1)}`;
+      return `<path class="dline" style="stroke:${farbe(k)}" d="${d}"/>`;
+    }).join('');
+    $('#tGitter').innerHTML = hor + ver; $('#tLinien').innerHTML = linien;   // Diagramm bleibt bestehen, damit Finger/Zeiger nicht abreißen
+    cursorZeigen();
+  }
+
+  function cursorZeigen() {
+    const namen = gewaehlt(), g = $('#tCur'), lese = $('#tLese');
+    if (cur == null || !namen.length) { if (g) g.innerHTML = ''; lese.innerHTML = '<span class="leise">Ins Diagramm tippen</span>'; return; }
+    const f = cur / (n - 1), x = xT(f), t = f * tel.dauer, sicht = x >= L - 0.5 && x <= W - R + 0.5;
+    if (g) g.innerHTML = sicht ? `<line class="dcur" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${T}" y2="${T + ph}"/>` + namen.map(k => `<circle class="dpunkt" style="fill:${farbe(k)}" r="3.5" cx="${x.toFixed(1)}" cy="${yW(k, tel.kanaele[k].w[cur]).toFixed(1)}"/>`).join('') : '';
+    lese.innerHTML = `<strong>${t < 60 ? t.toFixed(1).replace('.', ',') + ' s' : `${Math.floor(t / 60)}:${zwei(Math.floor(t % 60))} min`}</strong>` + namen.map(k => `<span class="tw"><i class="swatch" style="background:${farbe(k)}"></i>${esc(telName(k))}: <strong>${messwert(tel.kanaele[k].w[cur])}</strong></span>`).join('');
+  }
+
+  const begrenzen = () => {
+    let s = Math.min(1, Math.max(minSpan, v1 - v0)); v0 = Math.min(Math.max(0, v0), 1 - s); v1 = v0 + s;
   };
-  const lesen = e => {
-    const svg = e.target.closest?.('svg.dia');
-    if (!svg) return;
-    const k = tel.kanaele[svg.dataset.k], r = svg.getBoundingClientRect(), W = 360, L = 40, R = 8;
-    const px = (e.clientX - r.left) / r.width * W;
-    const i = Math.max(0, Math.min(k.w.length - 1, Math.round((px - L) / (W - L - R) * (k.w.length - 1))));
-    const v = k.w[i], lo = Math.min(...k.w), hi = Math.max(...k.w), rand = ((hi === lo ? 2 : hi - lo)) * 0.08, a = (hi === lo ? lo - 1 : lo) - rand, c = (hi === lo ? hi + 1 : hi) + rand;
-    const cx = L + (k.w.length > 1 ? i / (k.w.length - 1) * (W - L - R) : 0), cy = 10 + 138 - (v - a) / (c - a) * 138;
-    svg.querySelector('.dcur').setAttribute('x1', cx); svg.querySelector('.dcur').setAttribute('x2', cx);
-    svg.querySelector('.dpunkt').setAttribute('cx', cx); svg.querySelector('.dpunkt').setAttribute('cy', cy);
-    const t = k.w.length > 1 ? i / (k.w.length - 1) * tel.dauer : 0;
-    svg.parentElement.querySelector('.tlese').textContent = `${Math.floor(t / 60)}:${zwei(Math.floor(t % 60))} min  →  ${messwert(v)}`;
+  const zoomUm = (faktor, f) => {      // f: Zeitanteil, der an seiner Stelle bleibt
+    const s0 = v1 - v0, s1 = Math.min(1, Math.max(minSpan, s0 * faktor)), rel = s0 ? (f - v0) / s0 : 0.5;
+    v0 = f - rel * s1; v1 = v0 + s1; begrenzen(); zeichnen();
   };
-  b.el.addEventListener('change', e => { if (e.target.classList.contains('tkanal')) zeichnen(); });
-  b.el.addEventListener('pointerdown', lesen);
-  b.el.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'touch') lesen(e); });
+  const mitte = () => cur != null && xT(cur / (n - 1)) >= L && xT(cur / (n - 1)) <= W - R ? cur / (n - 1) : (v0 + v1) / 2;
+  const pxVon = e => { const r = $('#tDia').getBoundingClientRect(); return (e.clientX - r.left) / r.width * W; };
+  const fVon = px => v0 + (px - L) / pb * (v1 - v0);
+  const setzen = px => { cur = Math.max(0, Math.min(n - 1, Math.round(Math.min(1, Math.max(0, fVon(px))) * (n - 1)))); cursorZeigen(); };
+
+  const zeiger = new Map(); let weg = 0, pinch = null;
+  b.el.addEventListener('pointerdown', e => {
+    if (!e.target.closest('#tDia')) return;
+    $('#tDia').setPointerCapture?.(e.pointerId);
+    zeiger.set(e.pointerId, { x: e.clientX, y: e.clientY, px: pxVon(e) });
+    weg = 0; pinch = null;
+    if (zeiger.size === 2) { const [p, q] = [...zeiger.values()]; pinch = { d: Math.hypot(p.x - q.x, p.y - q.y) || 1, v0, v1, ankerPx: (p.px + q.px) / 2 }; }
+  });
+  b.el.addEventListener('pointermove', e => {
+    const z = zeiger.get(e.pointerId); if (!z) return;
+    const alt = { ...z }; z.x = e.clientX; z.y = e.clientY; z.px = pxVon(e);
+    if (zeiger.size === 2 && pinch) {
+      const [p, q] = [...zeiger.values()], d = Math.hypot(p.x - q.x, p.y - q.y) || 1, s0 = pinch.v1 - pinch.v0;
+      const s1 = Math.min(1, Math.max(minSpan, s0 * pinch.d / d)), fa = pinch.v0 + (pinch.ankerPx - L) / pb * s0, px = (p.px + q.px) / 2;
+      v0 = fa - (px - L) / pb * s1; v1 = v0 + s1; begrenzen(); weg = 99; zeichnen(); return;
+    }
+    weg += Math.abs(e.clientX - alt.x) + Math.abs(e.clientY - alt.y);
+    if (weg < 6) return;
+    if (v1 - v0 < 0.999) { v0 -= (z.px - alt.px) / pb * (v1 - v0); v1 = v0 + (v1 - v0); begrenzen(); zeichnen(); }
+    else setzen(z.px);
+  });
+  const ende = e => {
+    const z = zeiger.get(e.pointerId); if (!z) return;
+    if (weg < 6 && zeiger.size === 1) setzen(z.px);
+    zeiger.delete(e.pointerId); pinch = null;
+  };
+  b.el.addEventListener('pointerup', ende); b.el.addEventListener('pointercancel', ende);
+  b.el.addEventListener('wheel', e => {
+    if (!e.target.closest('#tDia')) return;
+    if (e.ctrlKey) { e.preventDefault(); zoomUm(Math.exp(e.deltaY * 0.01), fVon(pxVon(e))); }
+    else if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && v1 - v0 < 0.999) { e.preventDefault(); const s = v1 - v0; v0 += e.deltaX / pb * s * 0.5; v1 = v0 + s; begrenzen(); zeichnen(); }
+  }, { passive: false });
+  b.el.addEventListener('change', e => {
+    if (e.target.classList.contains('tkanal')) zeichnen();
+    else if (e.target.id === 'tAchse') { achse = e.target.value; zeichnen(); }
+  });
+  b.q('#tPlus').onclick = () => zoomUm(0.5, mitte());
+  b.q('#tMinus').onclick = () => zoomUm(2, mitte());
+  b.q('#tAlles').onclick = () => { v0 = 0; v1 = 1; zeichnen(); };
+  const schritt1 = d => { cur = Math.max(0, Math.min(n - 1, (cur ?? Math.round((v0 + v1) / 2 * (n - 1))) + d)); const f = cur / (n - 1); if (f < v0 || f > v1) { const s = v1 - v0; v0 = f - s / 2; v1 = v0 + s; begrenzen(); zeichnen(); } else cursorZeigen(); };
+  b.q('#tZurueck').onclick = () => schritt1(-1);
+  b.q('#tVor').onclick = () => schritt1(1);
   zeichnen();
   return b;
 }
@@ -714,24 +826,48 @@ function telemetrieHtml(m) {
   const liste = [...(m.telemetrie || [])].sort((a, b) => `${b.datum}${b.start}`.localeCompare(`${a.datum}${a.start}`));
   return `<h2>Telemetrie</h2><div class="karte">
     ${liste.length ? '' : '<p class="leise" style="margin-top:0">Lade ein Protokoll vom Sender (CSV, bei EdgeTX/OpenTX im Ordner „LOGS“), um Höhe, Steigen, Spannungen und Empfang als Liniendiagramm zu sehen.</p>'}
-    ${liste.map(t => `<div class="ortzeile" style="margin:0 0 10px"><span><strong>${esc(t.name)}</strong><br><small class="leise">${t.datum ? esc(datumText(t.datum)) + ' ' : ''}${esc(t.start)} · ${sekText(t.dauer)}</small></span>
+    ${liste.map(t => `<div class="ortzeile" style="margin:0 0 10px"><span><strong>${esc(t.name)}</strong><br><small class="leise">${esc(telText(t))}${telFlug(t.id) ? ' · 📎 Flug ' + esc(telFlug(t.id).von) + '–' + esc(telFlug(t.id).bis) : ''}<br>${esc(telKurz(t))}</small></span>
       <span style="display:flex;gap:6px"><button type="button" class="knopf" data-tz="${esc(t.id)}">Diagramm</button><button type="button" class="knopf gefahr" data-tzweg="${esc(t.id)}" aria-label="Telemetrie löschen">✕</button></span></div>`).join('')}
     <label class="knopf zweit breit dateiknopf" for="telemetrie">Telemetriedatei (CSV) laden</label></div>`;
 }
-async function telemetrieLaden(datei) {
-  const id = S.telemetrieModell, m = modellVon(id);
+async function telemetrieLaden(dateien) {
+  const id = S.telemetrieModell;
+  dateien = [...dateien];
+  const mehrere = dateien.length > 1, gelesen = [], uebersprungen = [];
+  let zugeordnet = 0, letzter = null;
   try {
-    if (!m) throw new Error('Das Modell wurde nicht gefunden.');
-    if (datei.size > 15 * 1048576) throw new Error('Die Datei ist zu groß (über 15 MB).');
-    const eintrag = telemetrieEinlesen(await datei.text(), datei.name);
-    const vorhanden = m.telemetrie || [];
-    if (vorhanden.some(t => t.datum === eintrag.datum && t.start === eintrag.start && t.dauer === eintrag.dauer)) throw new Error('Diese Datei ist bei diesem Modell schon geladen.');
-    if (vorhanden.length >= 25) throw new Error('Pro Modell sind höchstens 25 Telemetrie-Dateien möglich. Bitte lösche zuerst alte.');
-    await speichern('modelle', { ...m, telemetrie: [...vorhanden, eintrag] });
+    if (!modellVon(id)) throw new Error('Das Modell wurde nicht gefunden.');
+    for (const datei of dateien.sort((a, b) => a.name.localeCompare(b.name))) {
+      const m = modellVon(id), vorhanden = m.telemetrie || [];
+      try {
+        if (datei.size > 15 * 1048576) throw new Error('Die Datei ist zu groß (über 15 MB).');
+        const eintrag = telemetrieEinlesen(await datei.text(), datei.name);
+        if (vorhanden.some(t => t.datum === eintrag.datum && t.start === eintrag.start && t.dauer === eintrag.dauer)) throw new Error('Diese Datei ist bei diesem Modell schon geladen.');
+        if (vorhanden.length >= 25) throw new Error('Pro Modell sind höchstens 25 Telemetrie-Dateien möglich. Bitte lösche zuerst alte.');
+        await speichern('modelle', { ...m, telemetrie: [...vorhanden, eintrag] });
+        gelesen.push(eintrag); letzter = eintrag;
+        if (mehrere) {
+          const flug = telPassenderFlug(modellVon(id), eintrag);
+          if (flug) { await speichern('fluege', { ...flug, telemetrieId: eintrag.id }); zugeordnet++; }
+        }
+      } catch (e) {
+        if (!mehrere) throw e;
+        uebersprungen.push(`${datei.name}: ${e.message || 'nicht lesbar'}`);
+      }
+    }
     document.querySelectorAll('.blatt').forEach(e => e.remove());
     render();
     modellDetail(id);
-    telemetrieAnzeigen(id, eintrag.id);
+    if (mehrere) {
+      await frage(`${gelesen.length} von ${dateien.length} Dateien geladen, ${zugeordnet} davon einem Flug zugeordnet.${uebersprungen.length ? `\n\nNicht geladen:\n${uebersprungen.slice(0, 8).join('\n')}${uebersprungen.length > 8 ? `\n… und ${uebersprungen.length - 8} weitere` : ''}` : ''}${gelesen.length > zugeordnet ? '\n\nNicht zugeordnete Telemetrie kannst Du im Flug von Hand auswählen.' : ''}`, 'OK', false);
+      return;
+    }
+    telemetrieAnzeigen(id, letzter.id);
+    const flug = telPassenderFlug(modellVon(id), letzter);
+    if (flug && await frage(`Diese Telemetrie dem Flug vom ${datumText(flug.datum)}, ${flug.von}–${flug.bis} Uhr zuordnen?`, 'Zuordnen')) {
+      await speichern('fluege', { ...flug, telemetrieId: letzter.id });
+      render();
+    }
   } catch (e) { await frage(e.message || 'Die Datei konnte nicht gelesen werden.', 'OK', false); }
 }
 
@@ -982,7 +1118,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.1<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.5<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -1018,6 +1154,7 @@ function flugFormular(id, vorgabe) {
     <label id="neuName">Name des neuen Piloten<input name="pilotName" autocomplete="off"></label>
     <label>Flugzeug<select name="modell">${[...S.modelle].sort(nachName).map(m => `<option value="${esc(m.id)}" ${m.id === f.modellId ? 'selected' : ''}>${esc(m.name)} (${esc(m.kategorie)})</option>`).join('')}</select></label>
     <div id="akkuFeld"></div>
+    <div id="telFeld"></div>
     <label>Tag<input type="date" name="datum" value="${esc(f.datum)}"></label>
     <div class="paar">${['von', 'bis'].map(n => `<div class="zeitfeld"><label>${n === 'von' ? 'Von' : 'Bis'}<input type="text" name="${n}" value="${esc(f[n])}" inputmode="numeric" maxlength="5" placeholder="z. B. 1630" autocomplete="off"></label>
     <button type="button" class="knopf zweit" data-jetzt="${n}">Jetzt</button></div>`).join('')}</div>
@@ -1034,6 +1171,20 @@ function flugFormular(id, vorgabe) {
     const m = modellVon(feld('modell').value);
     b.q('#akkuFeld').innerHTML = m?.akkus?.length
       ? `<div class="leise" style="margin-bottom:6px">Akku (ein Zyklus je Flug)</div><div style="margin-bottom:10px">${akkuChips(m, wahl ?? akkuAuswahl(m.id), 'akkubox')}</div>` : '';
+  };
+  let telStand = alt?.telemetrieId ?? '';
+  const telFeldNeu = () => {
+    const m = modellVon(feld('modell').value), liste = m?.telemetrie || [];
+    const wahl = telStand;
+    const belegt = id => S.fluege.some(x => x.telemetrieId === id && x.id !== alt?.id);
+    b.q('#telFeld').innerHTML = liste.length ? `<label>Telemetrie zu diesem Flug<select id="telWahl"><option value="">– keine –</option>${liste.map(t => `<option value="${esc(t.id)}" ${t.id === wahl ? 'selected' : ''}>${esc(telText(t))}${belegt(t.id) ? ' (schon zugeordnet)' : ''}</option>`).join('')}</select></label>
+      <div id="telInfo"></div>` : '';
+    telInfoNeu();
+  };
+  const telInfoNeu = () => {
+    const w = b.el.querySelector('#telWahl'), t = w && modellVon(feld('modell').value)?.telemetrie?.find(x => x.id === w.value);
+    if (b.el.querySelector('#telInfo')) b.q('#telInfo').innerHTML = t ? `${kennzahlenHtml(t)}<button type="button" class="knopf zweit breit" id="telZeigen" style="margin-bottom:10px">Diagramm anzeigen</button>` : '';
+    const z = b.el.querySelector('#telZeigen'); if (z) z.onclick = () => telemetrieAnzeigen(feld('modell').value, w.value);
   };
   const zeit = n => zeitLesen(feld(n).value);
   const schluessel = () => `${feld('datum').value}|${zeit('von')}|${zeit('bis')}`;
@@ -1108,8 +1259,9 @@ function flugFormular(id, vorgabe) {
       pilotId = vorhanden?.id ?? neueId();
       if (!vorhanden) await speichern('pilots', { id: pilotId, name: neuerName });
     }
+    const telId = b.el.querySelector('#telWahl')?.value || '';
     const akkus = [...b.el.querySelectorAll('.akkubox:checked')].map(x => x.value).filter(id => m.akkus?.some(a => a.id === id));
-    await speichern('fluege', { id: alt?.id ?? neueId(), pilotId, modellId: m.id, datum, von, bis, notiz: feld('notiz').value.trim(), wind, ort: flugOrt(), ...(akkus.length ? { akkus } : {}) });
+    await speichern('fluege', { id: alt?.id ?? neueId(), pilotId, modellId: m.id, datum, von, bis, notiz: feld('notiz').value.trim(), wind, ort: flugOrt(), ...(akkus.length ? { akkus } : {}), ...(telId ? { telemetrieId: telId } : {}) });
     // Neuer Flug eines anderen Piloten: Auswahl "Wer fliegt?" mitziehen, damit der Eintrag sichtbar ist.
     const auswahl = !alt && aktiverPilot() ? pilotId : S.config.aktiverPilot;
     await configSpeichern({ letzterPilot: pilotId, letztesModell: m.id, aktiverPilot: auswahl, akkuWahl: { ...S.config.akkuWahl, [m.id]: akkus }, ...(alt ? {} : { aktivesModell: m.id }),
@@ -1121,7 +1273,8 @@ function flugFormular(id, vorgabe) {
   b.q('form').addEventListener('change', e => {
     // Erst nach dem Verlassen des Feldes umformatieren, nie während des Tippens.
     if (['von', 'bis'].includes(e.target.name)) e.target.value = zeitLesen(e.target.value) || e.target.value;
-    if (e.target.name === 'modell') akkuFeldNeu(alt && alt.modellId === e.target.value ? alt.akkus || [] : undefined);
+    if (e.target.name === 'modell') { akkuFeldNeu(alt && alt.modellId === e.target.value ? alt.akkus || [] : undefined); telStand = ''; telFeldNeu(); }
+    if (e.target.id === 'telWahl') { telStand = e.target.value; telInfoNeu(); }
     aktualisieren();
     if (['datum', 'von', 'bis'].includes(e.target.name)) windHolen();
     windZeigen();
@@ -1137,6 +1290,7 @@ function flugFormular(id, vorgabe) {
     b.schliessen(); render();
   };
   akkuFeldNeu(alt ? alt.akkus || [] : vorgabe?.akkus);
+  telFeldNeu();
   aktualisieren(); windHolen(); windZeigen();
 }
 
@@ -1251,6 +1405,7 @@ function modellDetail(id) {
   b.el.querySelectorAll('[data-tz]').forEach(k => k.onclick = () => telemetrieAnzeigen(id, k.dataset.tz));
   b.el.querySelectorAll('[data-tzweg]').forEach(k => k.onclick = async () => {
     if (!await frage('Diese Telemetrie-Daten löschen?', 'Löschen')) return;
+    for (const fl of S.fluege.filter(f => f.telemetrieId === k.dataset.tzweg)) { const { telemetrieId, ...rest } = fl; await speichern('fluege', rest); }
     await aendere(x => ({ ...x, telemetrie: (x.telemetrie || []).filter(t => t.id !== k.dataset.tzweg) }));
   });
   b.q('#akkuNeu').onclick = () => {
@@ -1469,6 +1624,7 @@ function sicherungPruefen(d) {
   const fluege = d.fluege.map(f => ({
     id: pflicht(f.id), pilotId: pflicht(f.pilotId), modellId: pflicht(f.modellId), ...zeitstempel(f),
     ...(Array.isArray(f.akkus) && f.akkus.some(x => typeof x === 'string') ? { akkus: f.akkus.filter(x => typeof x === 'string') } : {}),
+    ...(typeof f.telemetrieId === 'string' && f.telemetrieId ? { telemetrieId: f.telemetrieId.slice(0, 80) } : {}),
     datum: muster(f.datum, /^\d{4}-\d{2}-\d{2}$/), von: muster(f.von, zeit), bis: muster(f.bis, zeit), notiz: text(f.notiz),
     wind: f.wind ? { mittel: zahl(f.wind.mittel), boe: zahl(f.wind.boe), limit: zahl(f.wind.limit), ort: text(f.wind.ort) } : null,
     ort: text(f.ort?.name) ? { name: f.ort.name, ...(zahl(f.ort.lat) !== null && zahl(f.ort.lon) !== null ? { lat: f.ort.lat, lon: f.ort.lon } : { lat: null, lon: null }) } : null
@@ -1852,7 +2008,7 @@ document.addEventListener('change', e => {
   else if (e.target.id === 'jahr') { S.jahr = e.target.value; S.anzahl = SEITE; render(); }
   else if (e.target.id === 'windModell') { S.windModell = e.target.value; render(); }
   else if (e.target.id === 'einlesen' && e.target.files[0]) { sicherungEinlesen(e.target.files[0]); e.target.value = ''; }
-  else if (e.target.id === 'telemetrie' && e.target.files[0]) { telemetrieLaden(e.target.files[0]); e.target.value = ''; }
+  else if (e.target.id === 'telemetrie' && e.target.files.length) { telemetrieLaden(e.target.files); e.target.value = ''; }
   else if (e.target.id === 'mischen' && e.target.files[0]) { sicherungMischen(e.target.files[0]); e.target.value = ''; }
 });
 

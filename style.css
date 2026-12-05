@@ -127,10 +127,15 @@ td.gruen { color: var(--gruen); font-weight: 700; background: none; }
   #druck th, #druck td { text-align: left; border-bottom: 1px solid #999; padding: 3px 4px; }
   #druck tr { break-inside: avoid; }
 }
-.dia { display: block; width: 100%; height: auto; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.kennzahlen { display: grid; grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); gap: 8px; margin: 0 0 12px; }
+.kennzahlen div { background: var(--karte, #fff); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+.kennzahlen small { color: var(--leise); font-size: 12px; }
+.kennzahlen strong { font-size: 17px; }
+.dia { display: block; width: 100%; height: auto; touch-action: none; user-select: none; -webkit-user-select: none; }
 .dline { fill: none; stroke: var(--akzent); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
 .dgrid { stroke: var(--linie); stroke-width: 1; }
 .dtext { fill: var(--leise); font-size: 10px; font-family: inherit; }
+.dnull { stroke: var(--leise); stroke-width: 1.5; }
 .dcur { stroke: var(--leise); stroke-width: 1; stroke-dasharray: 3 3; }
 .dpunkt { fill: var(--akzent); }
 .akkuwahl { margin: 4px 0 6px; }
@@ -173,3 +178,13 @@ table.fluege { table-layout: fixed; background: var(--karte); border-radius: 14p
 
 #meldung { position: fixed; z-index: 30; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 76px); background: #1f242c; color: #fff;
   border-radius: 12px; padding: 12px 14px; text-align: center; }
+
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.tleiste { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; flex-wrap: wrap; }
+.tleiste .knopf { min-width: 44px; }
+.tachse select { font: inherit; padding: 4px 6px; max-width: 150px; }
+.tlese { flex: 1; font-size: 14px; display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: center; text-align: center; }
+.tlese .tw { white-space: nowrap; }
+.weitere { margin: 4px 0 10px; }
+.weitere summary { cursor: pointer; padding: 6px 0; color: var(--leise); }
+.dline { stroke-width: 1.6; }
