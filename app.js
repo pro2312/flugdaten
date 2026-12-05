@@ -682,6 +682,12 @@ function telKennzahlen(tel) {
 }
 const telKurz = tel => telKennzahlen(tel).slice(1, 4).map(k => `${k.titel} ${k.text}`).join(' · ');
 const kennzahlenHtml = tel => `<div class="kennzahlen">${telKennzahlen(tel).map(k => `<div><small>${esc(k.titel)}</small><strong>${esc(k.text)}</strong></div>`).join('')}</div>`;
+/** Zahl einer Kennzahl eines Fluges (aus zugeordneter Telemetrie) oder null. */
+function flugKennzahl(f, titel) {
+  const tel = f.telemetrieId && modellVon(f.modellId)?.telemetrie?.find(t => t.id === f.telemetrieId);
+  const k = tel && telKennzahlen(tel).find(x => x.titel === titel);
+  return k ? Number(k.text.replace(',', '.').split(' ')[0]) : null;
+}
 const telFlug = tid => S.fluege.find(f => f.telemetrieId === tid);
 const telText = t => `${t.datum ? datumText(t.datum) + ' ' : ''}${t.start.slice(0, 5)} · ${sekText(t.dauer)}`;
 
@@ -919,6 +925,7 @@ function auswertungHtml(eigene) {
   const zeile = (k, v) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`;
   const jahre = gruppen(eigene, f => f.datum.slice(0, 4)).sort((a, b) => b.k.localeCompare(a.k));
   return `<h2>Auswertung</h2><div class="karte"><table>${zeile('Durchschnitt je Flug', dauerText(Math.round(gesamt / eigene.length)))}${zeile('Längster Flug', dauerText(Math.max(...min)))}
+    ${(() => { const h = eigene.map(f => ({ f, v: flugKennzahl(f, 'Max. Höhe') })).filter(x => x.v != null).sort((a, b) => b.v - a.v)[0]; return h ? zeile('Höchster Flug', `${messwert(h.v)} m (${datumText(h.f.datum)})`) : ''; })()}
     ${zeile('Flugtage', new Set(eigene.map(f => f.datum)).size)}${zeile('Erster Flug', datumText(sortiert[0].datum))}${zeile('Letzter Flug', datumText(sortiert.at(-1).datum))}
     ${jahre.map(j => zeile(`Jahr ${j.k}`, `${j.anzahl} ${j.anzahl === 1 ? 'Flug' : 'Flüge'} · ${dauerText(j.min)}`)).join('')}</table></div>`;
 }
@@ -1118,7 +1125,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.5<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.6<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -1566,14 +1573,15 @@ function drucken() {
 function csvExport() {
   const zelle = v => {
     let t = String(v ?? '');
-    if (/^[=+\-@]/.test(t)) t = "'" + t;   // verhindert, dass Excel Text als Formel ausführt
+    if (/^[=+\-@]/.test(t) && !/^-\d+([.,]\d+)?$/.test(t)) t = "'" + t;   // verhindert, dass Excel Text als Formel ausführt
     return `"${t.replace(/"/g, '""')}"`;
   };
-  const kopf = ['Tag', 'Pilot', 'Flugzeug', 'Kategorie', 'Von', 'Bis', 'Dauer (min)', 'Wind max (km/h)', 'Böen max (km/h)', 'Limit (km/h)', 'Flugzeitregel', 'Standort', 'Notiz', 'Akkus'];
+  const kopf = ['Tag', 'Pilot', 'Flugzeug', 'Kategorie', 'Von', 'Bis', 'Dauer (min)', 'Wind max (km/h)', 'Böen max (km/h)', 'Limit (km/h)', 'Flugzeitregel', 'Standort', 'Notiz', 'Akkus', 'Max. Höhe (m)', 'Bestes Steigen (m/s)', 'Stärkstes Sinken (m/s)', 'Spannung A3 min (V)', 'Spannung A2 min (V)', 'Empfang TRSS min'];
   const zeilen = gefiltert().sort(neuesteZuerst).map(f => {
     const m = modellVon(f.modellId);
     const z = v => v == null ? '' : String(v).replace('.', ',');
-    return [datumText(f.datum), pilotVon(f.pilotId)?.name, m?.name, m?.kategorie, f.von, f.bis, flugMinuten(f), z(f.wind?.mittel), z(f.wind?.boe), z(f.wind?.limit), pruefeRegel(f.datum, f.von, f.bis, f.ort).verstoss, f.ort?.name, f.notiz, (f.akkus || []).map(id => m?.akkus?.find(a => a.id === id)?.name).filter(Boolean).join(' + ')];
+    return [datumText(f.datum), pilotVon(f.pilotId)?.name, m?.name, m?.kategorie, f.von, f.bis, flugMinuten(f), z(f.wind?.mittel), z(f.wind?.boe), z(f.wind?.limit), pruefeRegel(f.datum, f.von, f.bis, f.ort).verstoss, f.ort?.name, f.notiz, (f.akkus || []).map(id => m?.akkus?.find(a => a.id === id)?.name).filter(Boolean).join(' + '),
+      z(flugKennzahl(f, 'Max. Höhe')), z(flugKennzahl(f, 'Bestes Steigen')), z(flugKennzahl(f, 'Stärkstes Sinken')), z(flugKennzahl(f, 'Spannung A3 min.')), z(flugKennzahl(f, 'Spannung A2 min.')), z(flugKennzahl(f, 'Empfang (TRSS) min.'))];
   });
   dateiAusgeben(`Fluege_${heuteText()}.csv`, 'text/csv', '﻿' + [kopf, ...zeilen].map(z => z.map(zelle).join(';')).join('\r\n'));
 }

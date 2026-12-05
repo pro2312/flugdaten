@@ -1,4 +1,4 @@
-FlugDatenErfassung 2.5 - Anleitung
+FlugDatenErfassung 2.6 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -128,6 +128,10 @@ TELEMETRIE-DIAGRAMME (Reiter "Modelle" > Modell antippen > "Telemetrie")
   Sinken, Spannungen (Tiefstwert ohne 0-V-Aussetzer), Empfang,
   Strom/Verbrauch (falls Sensor vorhanden). Sie stehen über dem
   Diagramm, im Flug und in der Modellliste.
+- Auswertung: Beim Modell steht "Höchster Flug" (größte Höhe aus der
+  Telemetrie). Die Tabelle (CSV) in der Übersicht enthält zusätzlich
+  Max. Höhe, bestes Steigen, stärkstes Sinken, Spannung A3/A2 min. und
+  Empfang TRSS min. für jeden Flug mit zugeordneter Telemetrie.
 
 SICHERUNGS-ERINNERUNG
 Auf der Seite "Flüge" erscheint ein gelber Hinweis, wenn die letzte
@@ -277,7 +281,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.5.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.6.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.
