@@ -1,4 +1,4 @@
-FlugDatenErfassung 2.6 - Anleitung
+FlugDatenErfassung 2.7 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -115,6 +115,15 @@ TELEMETRIE-DIAGRAMME (Reiter "Modelle" > Modell antippen > "Telemetrie")
 - Zoomen: zwei Finger auseinanderziehen, am Mac Trackpad spreizen oder
   Strg + Mausrad, oder die Knöpfe + und −. Im Zoom mit dem Finger
   verschieben (Mac: Maus ziehen). "Alles" zeigt wieder den ganzen Flug.
+- Anzeigen: Oben wählst Du "Alle gewählten Linien" oder "nur ..." für
+  eine einzelne Linie. "Skala links" bestimmt, für welche Linie die
+  Zahlen links stehen.
+- Vergleichen: Hast Du bei einem Modell mehrere Telemetrien geladen,
+  wählst Du unter "Vergleichen mit" einen zweiten Flug. Er erscheint
+  gestrichelt (ab Startzeit 0 übereinander). Unten stehen beide Werte:
+  erster Flug / zweiter Flug.
+- "Diagramm als Bild speichern" erzeugt ein PNG der aktuellen Ansicht
+  (Auswahl, Zoom, Legende), z. B. zum Weitergeben oder Ausdrucken.
 - Gespeichert wird je Modell (bis 25 Dateien), auch in Sicherung und
   Dropbox-Abgleich. Lange Flüge werden auf ca. 2000 Punkte geglättet.
   Unveränderliche und Textspalten werden weggelassen.
@@ -132,6 +141,18 @@ TELEMETRIE-DIAGRAMME (Reiter "Modelle" > Modell antippen > "Telemetrie")
   Telemetrie). Die Tabelle (CSV) in der Übersicht enthält zusätzlich
   Max. Höhe, bestes Steigen, stärkstes Sinken, Spannung A3/A2 min. und
   Empfang TRSS min. für jeden Flug mit zugeordneter Telemetrie.
+
+FLUG-STICHWORTE
+Im Flug (antippen > Formular) gibt es Stichworte zum Ankreuzen:
+Thermik gut/schwach, Training, Wettbewerb, Neuer Akku, Technikproblem,
+Harte Landung, Außenlandung. Sie stehen in der Flugtabelle, sind über
+die Suche auffindbar, erscheinen in der Übersicht ("Je Stichwort") und
+in der Tabelle (CSV).
+
+PILOTEN JE JAHR
+Reiter "Übersicht" > "Piloten je Jahr": Tabelle mit Flügen und Flugzeit
+je Pilot und Jahr (alle Flüge, unabhängig vom Zeitraum) mit Summen.
+Dort "Drucken / als PDF".
 
 SICHERUNGS-ERINNERUNG
 Auf der Seite "Flüge" erscheint ein gelber Hinweis, wenn die letzte
@@ -281,7 +302,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.6.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.7.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.

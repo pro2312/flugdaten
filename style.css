@@ -188,3 +188,6 @@ table.fluege { table-layout: fixed; background: var(--karte); border-radius: 14p
 .weitere { margin: 4px 0 10px; }
 .weitere summary { cursor: pointer; padding: 6px 0; color: var(--leise); }
 .dline { stroke-width: 1.6; }
+
+.pjahre { width: 100%; border-collapse: collapse; font-size: 14px; }
+.pjahre th, .pjahre td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--linie); white-space: nowrap; }
