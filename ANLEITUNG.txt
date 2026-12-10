@@ -1,4 +1,4 @@
-FlugDatenErfassung 2.7 - Anleitung
+FlugDatenErfassung 2.8 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -163,6 +163,12 @@ Reiter "Übersicht": Zeitraum und Pilot wählen, "Flugliste drucken / als
 PDF". Auf dem iPhone/Mac im Druckdialog "Als PDF sichern" wählen.
 
 FLUGPLATZ FESTLEGEN (einmal je Gerät)
+AUF DER KARTE: Reiter "Wind" > "Auf der Karte festlegen". Karte
+verschieben (ein Finger), zoomen (zwei Finger, + / -, am Mac Mausrad),
+Mittelpunkt antippen, Namen und Umkreis in Metern eintragen (der Kreis
+zeigt den Umkreis sofort), "Übernehmen". Der Knopf ◎ springt zum
+gemerkten Standort. Die Kartenbilder kommen von OpenStreetMap und
+brauchen Internet. Alternativ wie unten per Standort oder Ortssuche.
 Am Platz auf der Seite "Flüge" "Standort bestimmen" antippen, dann
 Reiter "Wind" > Abschnitt "Flugplatz" > "Hier ist unser Flugplatz".
 Das geht auch von zu Hause: "Ort suchen" > "Sülfeld", dann festlegen.
@@ -302,7 +308,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.7.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.8.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.

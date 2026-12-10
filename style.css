@@ -191,3 +191,12 @@ table.fluege { table-layout: fixed; background: var(--karte); border-radius: 14p
 
 .pjahre { width: 100%; border-collapse: collapse; font-size: 14px; }
 .pjahre th, .pjahre td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--linie); white-space: nowrap; }
+
+.kartenfeld { position: relative; width: 100%; height: 52vh; min-height: 280px; overflow: hidden; border-radius: 12px; background: #dfe6ea; touch-action: none; user-select: none; -webkit-user-select: none; margin: 8px 0; }
+#kKacheln, .kachel { position: absolute; left: 0; top: 0; }
+.kachel { width: 256px; height: 256px; max-width: none; pointer-events: none; -webkit-user-drag: none; }
+#kKreis { position: absolute; left: 0; top: 0; border-radius: 50%; border: 2px solid #d92d20; background: rgba(217, 45, 32, .15); pointer-events: none; }
+#kPunkt { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: #d92d20; border: 2px solid #fff; box-shadow: 0 0 3px rgba(0,0,0,.5); pointer-events: none; }
+.kartenknoepfe { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.kartenknoepfe .knopf { min-width: 44px; background: rgba(255,255,255,.92); color: #111; }
+.kartenquelle { position: absolute; right: 4px; bottom: 2px; font-size: 10px; background: rgba(255,255,255,.75); color: #333; padding: 1px 4px; border-radius: 4px; }

@@ -1058,7 +1058,7 @@ function platzKarte(ort) {
     : weit == null ? `✅ Du bist am Flugplatz (${abstandText(entfernungMeter(p, ort))} vom Mittelpunkt). Die Flugzeitregeln gelten.`
     : `Du bist ${abstandText(weit)} vom Flugplatz entfernt: keine Flugzeitregeln.`;
   return `<h2>Flugplatz</h2><div class="karte">${p ? `<strong>${esc(p.name)}</strong><div class="leise">Umkreis ${p.radius} m</div>` : ''}<p style="margin:6px 0 10px">${esc(lage)}</p>
-    <div class="knopfreihe">${ort ? `<button type="button" class="knopf zweit" data-akt="platzsetzen">${p ? 'Hierher verlegen' : 'Hier ist unser Flugplatz'}</button>` : ''}
+    <div class="knopfreihe"><button type="button" class="knopf" data-akt="platzkarte">Auf der Karte festlegen</button>${ort ? `<button type="button" class="knopf zweit" data-akt="platzsetzen">${p ? 'Hierher verlegen' : 'Hier ist unser Flugplatz'}</button>` : ''}
     ${p ? '<button type="button" class="knopf zweit" data-akt="platzradius">Umkreis ändern</button><button type="button" class="knopf gefahr" data-akt="platzweg">Entfernen</button>' : ''}</div>
     <p class="leise" style="margin:8px 0 0">Die Flugzeitregeln (Flugverbot und Sonnenzeiten) gelten nur innerhalb des Umkreises. Der Flugplatz wird auf jedem Gerät einzeln festgelegt.</p></div>`;
 }
@@ -1076,6 +1076,107 @@ function platzRadius() {
     if (r == null || Number.isNaN(r) || r < 50 || r > 50000) return formFehler(b, 'Bitte einen Wert zwischen 50 und 50000 Metern eingeben.');
     await configSpeichern({ platz: { ...S.config.platz, radius: Math.round(r) } });
   });
+}
+/* ---------- Flugplatz auf der Karte festlegen ---------- */
+const KACHEL = (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+const kachelX = (lon, z) => (lon + 180) / 360 * 256 * 2 ** z;
+const kachelY = (lat, z) => (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * 256 * 2 ** z;
+const lonVonX = (x, z) => x / (256 * 2 ** z) * 360 - 180;
+const latVonY = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / (256 * 2 ** z)))) * 180 / Math.PI;
+
+function platzAufKarte() {
+  const alt = S.config.platz, ort = S.config.ort;
+  let mitteLat = alt?.lat ?? ort?.lat ?? 52.45, mitteLon = alt?.lon ?? ort?.lon ?? 10.9, z = alt || ort?.lat != null ? 15 : 11;
+  let pLat = alt?.lat ?? null, pLon = alt?.lon ?? null, radius = alt?.radius ?? 1500;
+  const b = blatt('Flugplatz auf der Karte', `<label>Name<input name="pname" value="${esc(alt?.name ?? ort?.name ?? 'Flugplatz')}" autocomplete="off"></label>
+    <div class="kartenfeld" id="kMap"><div id="kKacheln"></div><div id="kKreis" hidden></div><div id="kPunkt" hidden></div>
+      <div class="kartenknoepfe"><button type="button" class="knopf zweit" id="kPlus" aria-label="Hineinzoomen">+</button><button type="button" class="knopf zweit" id="kMinus" aria-label="Herauszoomen">−</button>${ort?.lat != null ? '<button type="button" class="knopf zweit" id="kIch" aria-label="Zu meinem Standort">◎</button>' : ''}</div>
+      <div class="kartenquelle">© OpenStreetMap-Mitwirkende</div></div>
+    <p class="leise" id="kInfo" style="margin:6px 0">Auf die Karte tippen, um den Mittelpunkt zu setzen. Verschieben mit einem Finger, zoomen mit zwei Fingern oder + / −.</p>
+    <label>Umkreis in Metern<input name="pradius" inputmode="numeric" value="${radius}"></label>`, async () => {
+    const r = zahlLesen(b.q('[name=pradius]').value), name = b.q('[name=pname]').value.trim();
+    if (pLat == null) return formFehler(b, 'Bitte zuerst auf der Karte den Mittelpunkt antippen.');
+    if (!name) return formFehler(b, 'Bitte einen Namen eingeben.');
+    if (r == null || Number.isNaN(r) || r < 50 || r > 50000) return formFehler(b, 'Bitte einen Umkreis zwischen 50 und 50000 Metern eingeben.');
+    await configSpeichern({ platz: { name: name.slice(0, 80), lat: Math.round(pLat * 1e6) / 1e6, lon: Math.round(pLon * 1e6) / 1e6, radius: Math.round(r) } });
+  }, 'Übernehmen');
+  const feld = b.q('#kMap'), kacheln = b.q('#kKacheln'), kreis = b.q('#kKreis'), punkt = b.q('#kPunkt');
+  const bilder = new Map();
+  const groesse = () => ({ w: feld.clientWidth || 320, h: feld.clientHeight || 320 });
+  function zeichnen() {
+    const { w, h } = groesse(), cx = kachelX(mitteLon, z), cy = kachelY(mitteLat, z), n = 2 ** z;
+    const x0 = cx - w / 2, y0 = cy - h / 2, noetig = new Set();
+    for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + h) / 256); ty++) for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + w) / 256); tx++) {
+      if (ty < 0 || ty >= n) continue;
+      const id = `${z}/${tx}/${ty}`; noetig.add(id);
+      let img = bilder.get(id);
+      if (!img) {
+        img = new Image(); img.className = 'kachel'; img.alt = ''; img.draggable = false; img.decoding = 'async';
+        img.src = KACHEL(z, ((tx % n) + n) % n, ty); kacheln.append(img); bilder.set(id, img);
+      }
+      img.style.transform = `translate(${Math.round(tx * 256 - x0)}px,${Math.round(ty * 256 - y0)}px)`;
+    }
+    for (const [id, img] of bilder) if (!noetig.has(id)) { img.remove(); bilder.delete(id); }
+    if (pLat != null) {
+      const px = kachelX(pLon, z) - x0, py = kachelY(pLat, z) - y0, r = radius / (156543.03392 * Math.cos(pLat * Math.PI / 180) / 2 ** z);
+      punkt.hidden = kreis.hidden = false;
+      punkt.style.transform = `translate(${px}px,${py}px)`;
+      kreis.style.width = kreis.style.height = `${2 * r}px`; kreis.style.transform = `translate(${px - r}px,${py - r}px)`;
+    }
+  }
+  const zoomZu = (neu, ax, ay) => {      // Bildpunkt (ax, ay) bleibt an seiner Stelle
+    neu = Math.max(3, Math.min(18, neu)); if (neu === z) return;
+    const { w, h } = groesse(), x0 = kachelX(mitteLon, z) - w / 2, y0 = kachelY(mitteLat, z) - h / 2;
+    const lat = latVonY(y0 + ay, z), lon = lonVonX(x0 + ax, z); z = neu;
+    mitteLon = lon - (ax - w / 2) / 256 / 2 ** z * 360;
+    const ym = kachelY(lat, z) - (ay - h / 2); mitteLat = latVonY(ym, z);
+    zeichnen();
+  };
+  const imFeld = e => { const r = feld.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const zeiger = new Map(); let weg = 0, pinchD = null;
+  feld.addEventListener('pointerdown', e => {
+    if (e.target.closest('.kartenknoepfe')) return;
+    feld.setPointerCapture?.(e.pointerId); zeiger.set(e.pointerId, { ...imFeld(e) }); weg = 0;
+    if (zeiger.size === 2) { const [p, q] = [...zeiger.values()]; pinchD = Math.hypot(p.x - q.x, p.y - q.y) || 1; }
+  });
+  feld.addEventListener('pointermove', e => {
+    const p = zeiger.get(e.pointerId); if (!p) return;
+    const neu = imFeld(e), dx = neu.x - p.x, dy = neu.y - p.y; p.x = neu.x; p.y = neu.y;
+    if (zeiger.size === 2) {
+      const [a, c] = [...zeiger.values()], d = Math.hypot(a.x - c.x, a.y - c.y) || 1; weg = 99;
+      if (d / pinchD > 1.6) { zoomZu(z + 1, (a.x + c.x) / 2, (a.y + c.y) / 2); pinchD = d; }
+      else if (d / pinchD < 0.62) { zoomZu(z - 1, (a.x + c.x) / 2, (a.y + c.y) / 2); pinchD = d; }
+      return;
+    }
+    weg += Math.abs(dx) + Math.abs(dy);
+    if (weg < 6) return;
+    mitteLon = lonVonX(kachelX(mitteLon, z) - dx, z); mitteLat = latVonY(Math.max(0, Math.min(256 * 2 ** z, kachelY(mitteLat, z) - dy)), z);
+    zeichnen();
+  });
+  const ende = e => {
+    const p = zeiger.get(e.pointerId); if (!p) return;
+    if (weg < 6 && zeiger.size === 1) {
+      const { w, h } = groesse(), x0 = kachelX(mitteLon, z) - w / 2, y0 = kachelY(mitteLat, z) - h / 2;
+      pLat = latVonY(y0 + p.y, z); pLon = lonVonX(x0 + p.x, z);
+      b.q('#kInfo').textContent = `Mittelpunkt: ${pLat.toFixed(5).replace('.', ',')} / ${pLon.toFixed(5).replace('.', ',')}`;
+      zeichnen();
+    }
+    zeiger.delete(e.pointerId); pinchD = null;
+  };
+  feld.addEventListener('pointerup', ende); feld.addEventListener('pointercancel', ende);
+  let radZeit = 0;
+  feld.addEventListener('wheel', e => {
+    e.preventDefault(); if (Date.now() - radZeit < 250) return; radZeit = Date.now();
+    const { x, y } = imFeld(e); zoomZu(z + (e.deltaY < 0 ? 1 : -1), x, y);
+  }, { passive: false });
+  b.q('#kPlus').onclick = () => { const { w, h } = groesse(); zoomZu(z + 1, w / 2, h / 2); };
+  b.q('#kMinus').onclick = () => { const { w, h } = groesse(); zoomZu(z - 1, w / 2, h / 2); };
+  const ich = b.el.querySelector('#kIch');
+  if (ich) ich.onclick = () => { mitteLat = ort.lat; mitteLon = ort.lon; z = Math.max(z, 15); zeichnen(); };
+  b.q('[name=pradius]').addEventListener('input', () => { const r = zahlLesen(b.q('[name=pradius]').value); if (r > 0 && r <= 50000) { radius = r; zeichnen(); } });
+  zeichnen();
+  requestAnimationFrame(zeichnen);
+  return b;
 }
 async function platzEntfernen() {
   if (!await frage('Flugplatz entfernen? Danach gelten die Flugzeitregeln wieder überall.', 'Entfernen')) return;
@@ -1217,7 +1318,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.7<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.8<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -2093,7 +2194,7 @@ document.addEventListener('click', e => {
   else if (d.akt) ({
     neuerflug: () => flugFormular(), neuesmodell: () => modellFormular(), neuerpilot: () => pilotFormular(),
     gps: gpsOrt, ortsuche: ortSuche, ortname: ortUmbenennen, windneu: () => windLaden(true), csv: csvExport, pjahre: pilotJahre, sichern: sicherungExportieren,
-    dbverbinden: dropboxVerbinden, dbcode: dropboxCode, dbjetzt: dropboxAbgleich, dbpruefen: dropboxPruefen, dbtrennen: dropboxTrennen, platzsetzen: platzSetzen, platzradius: platzRadius, platzweg: platzEntfernen, drucken: drucken, timerstart: timerStarten, timerstop: timerStoppen, timerweg: timerVerwerfen,
+    dbverbinden: dropboxVerbinden, dbcode: dropboxCode, dbjetzt: dropboxAbgleich, dbpruefen: dropboxPruefen, dbtrennen: dropboxTrennen, platzsetzen: platzSetzen, platzkarte: platzAufKarte, platzradius: platzRadius, platzweg: platzEntfernen, drucken: drucken, timerstart: timerStarten, timerstop: timerStoppen, timerweg: timerVerwerfen,
     mehrzeigen: () => { S.anzahl += SEITE; $('#tabelle').innerHTML = tabelleHtml(); }
   })[d.akt]?.();
 });
