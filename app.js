@@ -1133,9 +1133,17 @@ function platzAufKarte() {
     zeichnen();
   };
   const imFeld = e => { const r = feld.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-  const zeiger = new Map(); let weg = 0, pinchD = null;
+  const punktSetzen = (px, py) => {
+    const { w, h } = groesse(), x0 = kachelX(mitteLon, z) - w / 2, y0 = kachelY(mitteLat, z) - h / 2;
+    pLat = latVonY(y0 + py, z); pLon = lonVonX(x0 + px, z);
+    b.q('#kInfo').textContent = `Mittelpunkt: ${pLat.toFixed(5).replace('.', ',')} / ${pLon.toFixed(5).replace('.', ',')}`;
+    zeichnen();
+  };
+  const zeiger = new Map(); let weg = 0, pinchD = null, gezogen = false;
+  const schwelle = e => e.pointerType === 'mouse' ? 12 : 6;     // Maus/Trackpad wackelt beim Klicken leicht
   feld.addEventListener('pointerdown', e => {
     if (e.target.closest('.kartenknoepfe')) return;
+    gezogen = false;
     feld.setPointerCapture?.(e.pointerId); zeiger.set(e.pointerId, { ...imFeld(e) }); weg = 0;
     if (zeiger.size === 2) { const [p, q] = [...zeiger.values()]; pinchD = Math.hypot(p.x - q.x, p.y - q.y) || 1; }
   });
@@ -1149,20 +1157,21 @@ function platzAufKarte() {
       return;
     }
     weg += Math.abs(dx) + Math.abs(dy);
-    if (weg < 6) return;
+    if (weg < schwelle(e)) return;
     mitteLon = lonVonX(kachelX(mitteLon, z) - dx, z); mitteLat = latVonY(Math.max(0, Math.min(256 * 2 ** z, kachelY(mitteLat, z) - dy)), z);
     zeichnen();
   });
   const ende = e => {
     const p = zeiger.get(e.pointerId); if (!p) return;
-    if (weg < 6 && zeiger.size === 1) {
-      const { w, h } = groesse(), x0 = kachelX(mitteLon, z) - w / 2, y0 = kachelY(mitteLat, z) - h / 2;
-      pLat = latVonY(y0 + p.y, z); pLon = lonVonX(x0 + p.x, z);
-      b.q('#kInfo').textContent = `Mittelpunkt: ${pLat.toFixed(5).replace('.', ',')} / ${pLon.toFixed(5).replace('.', ',')}`;
-      zeichnen();
-    }
+    gezogen = weg >= schwelle(e);
+    if (!gezogen && zeiger.size === 1) punktSetzen(p.x, p.y);
     zeiger.delete(e.pointerId); pinchD = null;
   };
+  // Zusätzlich über den normalen Klick (falls ein Browser die Zeigerereignisse anders meldet)
+  feld.addEventListener('click', e => {
+    if (e.target.closest('.kartenknoepfe') || gezogen) { gezogen = false; return; }
+    const { x, y } = imFeld(e); punktSetzen(x, y);
+  });
   feld.addEventListener('pointerup', ende); feld.addEventListener('pointercancel', ende);
   let radZeit = 0;
   feld.addEventListener('wheel', e => {
@@ -1318,7 +1327,7 @@ function ansichtMehr() {
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.8<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.8.1<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
