@@ -1077,6 +1077,83 @@ function platzRadius() {
     await configSpeichern({ platz: { ...S.config.platz, radius: Math.round(r) } });
   });
 }
+/* ---------- Import aus einer Flugbuch-Datei (.FBD, XML) ---------- */
+const FBD_TYP = { 0: 'Motorflugzeug', 1: 'Segler', 2: 'Hubschrauber', 3: 'Drohne', 6: 'Gleitschirm' };
+const FBD_GEWICHT = { 0: 'bis 250 g', 1: 'bis 2 kg', 2: 'bis 12 kg', 3: 'bis 25 kg', 4: 'bis 150 kg' };
+const nameSchluessel = t => t.toLowerCase().split(/[\s,.;-]+/).filter(Boolean).sort().join(' ');
+const modellSchluessel = t => t.toLowerCase().replace(/[\s._-]+/g, '');
+const pilotName = t => { const [nach, vor] = t.split(',').map(x => x.trim()); return vor ? `${vor} ${nach}` : t.trim(); };
+
+function fbdLesen(text) {
+  const xml = new DOMParser().parseFromString(text.replace(/^﻿/, ''), 'application/xml');
+  if (xml.querySelector('parsererror') || xml.documentElement.nodeName !== 'Flugbuch') throw new Error('Das ist keine Flugbuch-Datei (.FBD).');
+  const wert = (e, t) => (e.querySelector(t)?.textContent || '').trim();
+  const zeit = t => { const m = t.match(/^(\d{2})\.(\d{2})\.(\d{2,4}) (\d{2}):(\d{2})/); return m ? { datum: `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2]}-${m[1]}`, uhr: `${m[4]}:${m[5]}` } : null; };
+  const eintraege = [];
+  for (const e of xml.querySelectorAll('Flugbuch > Eintrag')) {
+    if (wert(e, 'istGueltig') === 'Falsch') continue;
+    const a = zeit(wert(e, 'Start')), z = zeit(wert(e, 'Ende'));
+    if (!a || !z || a.datum !== z.datum || z.uhr < a.uhr || !wert(e, 'Modellbezeichnung') || !wert(e, 'PilotenName')) continue;
+    eintraege.push({ pilot: wert(e, 'PilotenName'), modell: wert(e, 'Modellbezeichnung'), typ: Number(wert(e, 'ModellTypCodes')), klasse: Number(wert(e, 'Gewichtsklassen')),
+      datum: a.datum, von: a.uhr, bis: z.uhr, ort: wert(e, 'Aufstiegsort'), notiz: wert(e, 'Notizen') });
+  }
+  if (!eintraege.length) throw new Error('Die Datei enthält keine gültigen Flüge.');
+  return eintraege;
+}
+
+async function fbdImport(datei) {
+  try {
+    if (datei.size > 20 * 1048576) throw new Error('Die Datei ist zu groß.');
+    const liste = fbdLesen(await datei.text());
+    // Piloten und Modelle zuordnen
+    const pilotenDatei = [...new Set(liste.map(x => x.pilot))];
+    const pilotZu = new Map(), neuePiloten = [];
+    for (const n of pilotenDatei) {
+      const k = nameSchluessel(n);
+      const treffer = S.pilots.find(p => nameSchluessel(p.name) === k) || S.pilots.find(p => { const a = new Set(nameSchluessel(p.name).split(' ')), b = k.split(' '); return b.every(t => a.has(t)) || [...a].every(t => b.includes(t)); });
+      if (treffer) pilotZu.set(n, treffer); else { const neu = { id: neueId(), name: pilotName(n).slice(0, 60) }; neuePiloten.push(neu); pilotZu.set(n, neu); }
+    }
+    const modellZu = new Map(), neueModelle = [];
+    for (const x of liste) {
+      const k = modellSchluessel(x.modell);
+      if (modellZu.has(k)) continue;
+      const treffer = S.modelle.find(m => modellSchluessel(m.name) === k);
+      if (treffer) modellZu.set(k, treffer);
+      else { const neu = { id: neueId(), name: x.modell.slice(0, 60), kategorie: FBD_TYP[x.typ] || 'Motorflugzeug', bild: '', notiz: FBD_GEWICHT[x.klasse] ? `Gewichtsklasse: ${FBD_GEWICHT[x.klasse]}` : '' }; neueModelle.push(neu); modellZu.set(k, neu); }
+    }
+    // Schon vorhandene Flüge (gleiches Modell, Tag, Von, Bis) überspringen
+    const schluessel = f => `${modellSchluessel(modellVon(f.modellId)?.name ?? '')}|${f.datum}|${f.von}|${f.bis}`;
+    const vorhanden = new Set(S.fluege.map(schluessel));
+    const neueFluege = [];
+    for (const x of liste) {
+      const m = modellZu.get(modellSchluessel(x.modell)), key = `${modellSchluessel(m.name)}|${x.datum}|${x.von}|${x.bis}`;
+      if (vorhanden.has(key)) continue;
+      vorhanden.add(key); neueFluege.push({ x, m });
+    }
+    const uebersprungen = liste.length - neueFluege.length;
+    const daten = liste.map(x => x.datum).sort();
+    const orte = [...new Set(liste.map(x => x.ort).filter(Boolean))];
+    const info = `Flugbuch-Datei: ${liste.length} Flüge (${datumText(daten[0])} – ${datumText(daten.at(-1))}).\n\n`
+      + `Pilot: ${pilotenDatei.map(n => `${pilotZu.get(n).name} (${neuePiloten.includes(pilotZu.get(n)) ? 'wird neu angelegt' : 'vorhanden'})`).join(', ')}\n`
+      + `Modelle: ${[...new Map([...modellZu]).values()].map(m => `${m.name} (${neueModelle.includes(m) ? 'neu: ' + m.kategorie : 'vorhanden'})`).join(', ')}\n\n`
+      + `Neu importiert: ${neueFluege.length}\nSchon vorhanden, übersprungen: ${uebersprungen}`;
+    if (!neueFluege.length) { await frage(info + '\n\nEs gibt nichts Neues zu importieren.', 'OK', false); return; }
+    if (!await frage(info, 'Importieren')) return;
+    // Aufstiegsort: auf den eigenen Flugplatz abbilden (dann gelten die Regeln dort richtig)?
+    const platz = S.config.platz;
+    const mitPlatz = !!platz && orte.length === 1 && await frage(`Aufstiegsort in der Datei: „${orte[0]}“.\n\nDem eigenen Flugplatz „${platz.name}“ zuordnen? Dann zählen die Flüge als dort geflogen (Flugzeitregeln, Standort in der Auswertung).\n\n„Abbrechen“ importiert die Flüge trotzdem, nur ohne diese Zuordnung.`, 'Ja, zuordnen');
+    for (const p of neuePiloten) await speichern('pilots', p);
+    for (const m of neueModelle) await speichern('modelle', m);
+    for (const { x, m } of neueFluege) {
+      await speichern('fluege', { id: neueId(), pilotId: pilotZu.get(x.pilot).id, modellId: m.id, datum: x.datum, von: x.von, bis: x.bis, notiz: x.notiz.slice(0, 500), wind: null,
+        ort: mitPlatz ? { name: platz.name, lat: platz.lat, lon: platz.lon } : x.ort ? { name: x.ort.slice(0, 100), lat: null, lon: null } : null });
+    }
+    S.jahr = 'alle'; S.suche = '';
+    render();
+    await frage(`${neueFluege.length} Flüge importiert${uebersprungen ? `, ${uebersprungen} ${uebersprungen === 1 ? 'war' : 'waren'} schon vorhanden` : ''}.`, 'OK', false);
+  } catch (e) { await frage(e.message || 'Die Datei konnte nicht gelesen werden.', 'OK', false); }
+}
+
 /* ---------- Flugplatz auf der Karte festlegen ---------- */
 const KACHEL = (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
 const kachelX = (lon, z) => (lon + 180) / 360 * 256 * 2 ** z;
@@ -1324,10 +1401,12 @@ function ansichtMehr() {
     <button type="button" class="knopf breit" data-akt="sichern">Sicherung exportieren</button>
     <label class="knopf breit dateiknopf" for="mischen">Zusammenführen</label>
     <p class="leise">Ergänzt die Daten aus einer Sicherungsdatei, z. B. vom anderen Gerät. Neues kommt dazu, die neuere Änderung gilt.</p>
+    <label class="knopf breit dateiknopf" for="fbd">Flugbuch-Datei (.FBD) importieren</label>
+    <p class="leise">Liest Flüge aus einer Flugbuch-Datei ein. Piloten und Modelle werden zugeordnet oder neu angelegt, schon vorhandene Flüge übersprungen.</p>
     <label class="knopf gefahr breit dateiknopf" for="einlesen">Alles ersetzen</label>
     <p class="leise" style="margin-bottom:0">Löscht die Daten auf diesem Gerät und übernimmt nur die Datei.</p></div>
     ${installiert ? '' : `<div class="hinweis gelb"><strong>Als App installieren</strong>In Safari auf „Teilen“ und dann „Zum Home-Bildschirm“ tippen. Trage Deine Daten erst in der installierten App ein, denn sie hat einen eigenen Speicher.</div>`}
-    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.8.1<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
+    <h2>Info</h2><div class="karte leise">FlugDatenErfassung 2.9<br>Wetterdaten: Open-Meteo.com (CC BY 4.0)<br>Ortsnamen: BigDataCloud<br>Die Windhinweise beruhen auf Vorhersagewerten. Ob geflogen wird, entscheidet der Pilot vor Ort.</div>`;
 }
 
 function render() {
@@ -2223,6 +2302,7 @@ document.addEventListener('change', e => {
   else if (e.target.id === 'windModell') { S.windModell = e.target.value; render(); }
   else if (e.target.id === 'einlesen' && e.target.files[0]) { sicherungEinlesen(e.target.files[0]); e.target.value = ''; }
   else if (e.target.id === 'telemetrie' && e.target.files.length) { telemetrieLaden(e.target.files); e.target.value = ''; }
+  else if (e.target.id === 'fbd' && e.target.files[0]) { fbdImport(e.target.files[0]); e.target.value = ''; }
   else if (e.target.id === 'mischen' && e.target.files[0]) { sicherungMischen(e.target.files[0]); e.target.value = ''; }
 });
 

@@ -1,4 +1,4 @@
-FlugDatenErfassung 2.8 - Anleitung
+FlugDatenErfassung 2.9 - Anleitung
 ==================================
 
 A) EINMALIG: Programm ins Internet legen (GitHub Pages, kostenlos)
@@ -154,6 +154,17 @@ Reiter "Übersicht" > "Piloten je Jahr": Tabelle mit Flügen und Flugzeit
 je Pilot und Jahr (alle Flüge, unabhängig vom Zeitraum) mit Summen.
 Dort "Drucken / als PDF".
 
+FLUGBUCH-DATEI IMPORTIEREN (.FBD)
+Reiter "Mehr" > "Flugbuch-Datei (.FBD) importieren" und die Datei wählen.
+Die App zeigt vorab, was passiert: Pilot und Modelle werden mit den
+vorhandenen verglichen (Name, Schreibweise egal, "Protze, Reinhold" =
+"Reinhold Protze") oder neu angelegt (Kategorie aus der Datei).
+Flüge, die es schon gibt (gleiches Modell, Tag, Von, Bis), werden
+übersprungen; mehrfaches Importieren schadet also nicht. Notizen werden
+übernommen. Ist ein Flugplatz festgelegt, kannst Du den Aufstiegsort
+der Datei diesem Flugplatz zuordnen. Auf jedem Gerät einmal importieren
+oder danach abgleichen (Dropbox).
+
 SICHERUNGS-ERINNERUNG
 Auf der Seite "Flüge" erscheint ein gelber Hinweis, wenn die letzte
 Sicherung 30 Tage oder älter ist (oder noch nie gemacht wurde).
@@ -308,7 +319,7 @@ F) PROGRAMM AKTUALISIEREN
 Zuerst eine Datensicherung exportieren. Dann alle Dateien aus der neuen
 ZIP-Datei auf GitHub über "Add file" > "Upload files" erneut hochladen und
 "Commit changes" klicken. Einige Minuten warten, die App ganz schließen und
-mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.8.
+mit Internet neu öffnen (ggf. zweimal). Unter "Mehr" steht dann Version 2.9.
 Deine Daten bleiben erhalten, solange die Adresse gleich bleibt.
 
 Wetterdaten: Open-Meteo.com (Lizenz CC BY 4.0), frei für private Nutzung.
